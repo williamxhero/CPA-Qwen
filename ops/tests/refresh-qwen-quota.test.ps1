@@ -102,7 +102,15 @@ public static class QuotaArgumentRecorder {
         if([IO.File]::ReadAllText($state) -cne 'previous-notification'){throw 'invalid budget changed supplied notification state'}
     }elseif($Case -eq 'LegacyRecoverySwitch'){
         if(Test-Path -LiteralPath $capture){throw 'the removed interactive recovery switch still reached the helper'}
-        if($wrapperError -notmatch 'RecoveryTimeoutSeconds'){throw 'legacy interactive switch failed for an unrelated reason'}
+        # A localized host hard-wraps the binding error at the console width, so
+        # the quoted parameter name and the error id can be split across lines
+        # (zh-CN: 'RecoveryTimeoutSecon' / 'ds'). Both proofs are compared with
+        # whitespace removed: the machine error id must stay a named-parameter
+        # binding failure for this launcher, and it must name the removed switch.
+        $compactError=$wrapperError -replace '\s',''
+        if($compactError -notmatch 'FullyQualifiedErrorId:NamedParameterNotFound,refresh-qwen-quota\.ps1'){throw 'legacy interactive switch did not fail as a named-parameter binding error'}
+        $receipt.bindingErrorId='NamedParameterNotFound,refresh-qwen-quota.ps1'
+        if($compactError -notmatch 'RecoveryTimeoutSeconds'){throw 'legacy interactive switch failed for an unrelated reason'}
         if([IO.File]::ReadAllText($state) -cne 'previous-notification'){throw 'legacy interactive switch changed supplied notification state'}
     }else{
         $captureLines=@([IO.File]::ReadAllLines($capture)|Where-Object {$_ -ne ''})
