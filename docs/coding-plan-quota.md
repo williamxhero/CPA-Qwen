@@ -115,3 +115,7 @@ Evidence and exact counts/terminal receipts: `D:/WILL/AGENT/CPA/ops/implement-sp
 Legacy authority RED/GREEN logs and external modfile/SDK pin: `D:/WILL/AGENT/CPA/ops/implement-spec92-20261103/qwen-legacy-authority-20261103-7d4c`.
 
 Core's SPEC92 local enrollment/receipt integration is the policy gate, not a missing plugin verifier and not a helper boolean. Still outside this Qwen component evidence: independent remote selected inference key -> exact account/Coding Plan instance -> query-principal verification, the agreed Manager/SQLite/real-Core controlled-upstream acceptance seam, and separately authorized live enrollment/acceptance. Local generation enrollment must not be described as proof of remote ownership. BSS balance, deployment and UI work are not part of this patch.
+
+## Windows scheduled refresh
+
+The local Windows task that keeps this cache current, its silent-failure contract, manual console login, verification and rollback are documented in ops/refresh-qwen-quota.md. That guide is operational: it does not change this contract, enroll a plan or prove account ownership.
