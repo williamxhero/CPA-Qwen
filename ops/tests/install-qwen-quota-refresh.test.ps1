@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)][string]$ArtifactDirectory,
-    [ValidateSet('PlanOnly','Install','Reinstall','ForeignTask','ActiveTask','ConflictingWriter','MissingHelper','ConfigChange','Rollback','LaunchChain')][string]$Case='Install'
+    [ValidateSet('PlanOnly','Install','Reinstall','ForeignTask','SecondAction','SameNameElsewhere','ActiveTask','ConflictingWriter','MissingHelper','ConfigChange','DisabledPreserved','PrincipalChange','ReadbackMismatch','Rollback','ForeignRollback','DamagedBackup','TraversalBackup','StaleBackup','WriteFailure','LaunchChain')][string]$Case='Install'
 )
 $ErrorActionPreference='Stop'
 if(Test-Path -LiteralPath $ArtifactDirectory){throw 'Use a fresh private artifact directory'}
@@ -73,13 +73,22 @@ $powerShell=(Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershe
 function Invoke-Install([string[]]$Extra,[hashtable]$Environment){
     $arguments=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$installer,'-DeployDirectory',$deploy,'-TaskAdapterPath',$adapter)
     if($Extra){$arguments+=$Extra}
-    $environment=@{QWEN_INSTALL_FAKE_STORE=$store}
-    if($Environment){foreach($key in @($Environment.Keys)){$environment[$key]=$Environment[$key]}}
-    return (Invoke-Process $powerShell $arguments $environment)
+    $childEnvironment=@{QWEN_INSTALL_FAKE_STORE=$store}
+    # PowerShell variables are case-insensitive: a local called $environment
+    # would silently shadow the $Environment parameter.
+    if($Environment){foreach($key in @($Environment.Keys)){$childEnvironment[$key]=[string]$Environment[$key]}}
+    return (Invoke-Process $powerShell $arguments $childEnvironment)
 }
 function Get-TaskRecord([string]$Name){
-    return (@(Get-StoreRecords) | Where-Object {$_.TaskName -eq $Name} | Select-Object -First 1)
+    return (@(Get-StoreRecords) | Where-Object {$_.TaskName -eq $Name -and $_.TaskPath -eq '\'} | Select-Object -First 1)
 }
+# Every installed file with its bytes, so a rejected install/rollback can prove
+# that nothing was written.
+function Get-DeployState {
+    if(-not(Test-Path -LiteralPath $deploy)){return ''}
+    return (@(Get-ChildItem -LiteralPath $deploy -File|Sort-Object Name|ForEach-Object {$_.Name+':'+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}) -join '|')
+}
+function Get-OnlyBackup { return (@(Get-ChildItem -LiteralPath $deploy -Directory -Filter 'backup-*')|Sort-Object Name)[0].FullName }
 try{
     Add-Type -Language CSharp -OutputType ConsoleApplication -OutputAssembly $helper -ReferencedAssemblies 'System.Web.Extensions' -TypeDefinition @'
 using System;
@@ -112,23 +121,39 @@ function Write-FakeRecords($records){
     $text=if($list.Count -eq 0){'[]'}else{ConvertTo-Json -InputObject $list -Depth 8}
     [IO.File]::WriteAllText((Get-FakeStorePath),$text,(New-Object Text.UTF8Encoding($false)))
 }
-function Get-QwenTaskRecord([string]$Name){ return (@(Read-FakeRecords)|Where-Object {$_.TaskName -eq $Name}|Select-Object -First 1) }
+function Get-QwenTaskRecord([string]$Name){ return (@(Read-FakeRecords)|Where-Object {$_.TaskName -eq $Name -and $_.TaskPath -eq '\'}|Select-Object -First 1) }
 function Get-QwenTaskRecords { return @(Read-FakeRecords) }
 function Save-QwenTaskRecord($Record){
     $records=@(Read-FakeRecords)
     if($Record.Restore){
         if(-not([string]$Record.Xml)){throw 'fake restore has no definition'}
         $previous=($Record.Xml|ConvertFrom-Json)
+        # A restored record keeps the definition it was registered from, so the
+        # store behaves like Export-ScheduledTask across repeated cycles.
+        if(-not([string]$previous.Xml)){
+            if($null -eq $previous.PSObject.Properties['Xml']){$previous|Add-Member -NotePropertyName 'Xml' -NotePropertyValue ([string]$Record.Xml)}
+            else{$previous.Xml=[string]$Record.Xml}
+        }
         $records=@(@($records|Where-Object {$_.TaskName -ne $Record.TaskName})+$previous)
     } else {
         $entry=[ordered]@{
-            TaskName=$Record.TaskName;TaskPath='\';Execute=$Record.Execute;Arguments=$Record.Arguments;State='Ready'
+            TaskName=$Record.TaskName;TaskPath='\';Execute=$Record.Execute;Arguments=$Record.Arguments;State=if($Record.Disabled){'Disabled'}else{'Ready'}
             PrincipalUserId=$Record.PrincipalUserId;LogonType=$Record.LogonType;RunLevel=$Record.RunLevel
             Interval=('PT'+$Record.IntervalMinutes+'M');MultipleInstances='IgnoreNew';ExecutionTimeLimit='PT5M'
             StartWhenAvailable=[bool]$Record.StartWhenAvailable;DisallowStartIfOnBatteries=[bool]$Record.DisallowStartIfOnBatteries
             StopIfGoingOnBatteries=[bool]$Record.StopIfGoingOnBatteries
         }
         $entry.Xml=(ConvertTo-Json -InputObject $entry -Depth 5)
+        # An isolated store can report one field back wrong, so the installer's
+        # readback comparison is exercised field by field.
+        switch([string]$env:QWEN_INSTALL_FAKE_MANGLE){
+            'LogonType'{$entry.LogonType='Password'}
+            'RunLevel'{$entry.RunLevel='Highest'}
+            'DisallowStartIfOnBatteries'{$entry.DisallowStartIfOnBatteries=$false}
+            'StopIfGoingOnBatteries'{$entry.StopIfGoingOnBatteries=$false}
+            'StartWhenAvailable'{$entry.StartWhenAvailable=$true}
+            'ActionCount'{$entry.ActionCount=2}
+        }
         $records=@(@($records|Where-Object {$_.TaskName -ne $Record.TaskName})+$entry)
     }
     Write-FakeRecords $records
@@ -270,6 +295,140 @@ function Remove-QwenTaskRecord([string]$Name){ Write-FakeRecords (@(Read-FakeRec
             Assert-That (-not(Test-Path -LiteralPath (Join-Path $deploy 'refresh.config.json'))) 'rollback left a config that did not exist before'
             Assert-That (-not(Test-Path -LiteralPath (Join-Path $deploy 'install-receipt.json'))) 'rollback left a receipt that did not exist before'
             $receipt.restoredInterval=$task.Interval
+        }
+        'SecondAction' {
+            $record=New-ManagedRecord 10
+            $record.Actions=@(
+                [ordered]@{Execute=$record.Execute;Arguments=$record.Arguments},
+                [ordered]@{Execute=(Join-Path $env:SystemRoot 'System32\cmd.exe');Arguments='/c "C:\other\refresh-qwen-quota.cmd"'}
+            )
+            Set-SeededRecords @($record)
+            $result=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile)
+            Assert-That ($result.ExitCode -ne 0) 'installer overwrote a task that carries a second action'
+            Assert-Match $result.Stderr 'unexpected task definition' 'the second action failed for an unrelated reason'
+            Assert-That (@((Get-TaskRecord 'QwenQuotaRefresh').Actions).Count -eq 2) 'installer rewrote the task definition with a second action'
+            Assert-That (-not(Test-Path -LiteralPath (Join-Path $deploy 'refresh.config.json'))) 'the second action case wrote installed files'
+        }
+        'SameNameElsewhere' {
+            $elsewhere=New-ManagedRecord 10
+            $elsewhere.TaskPath='\Other\'
+            $elsewhere.Execute=(Join-Path $env:SystemRoot 'System32\cmd.exe')
+            $elsewhere.Arguments='/c "C:\other\refresh-qwen-quota.cmd"'
+            Set-SeededRecords @((New-ManagedRecord 10),$elsewhere)
+            $result=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile)
+            Assert-That ($result.ExitCode -ne 0) 'installer ignored a same-name task in another folder'
+            Assert-Match $result.Stderr 'another task already owns' 'the same-name task failed for an unrelated reason'
+            Assert-That (@(Get-StoreRecords).Count -eq 2) 'installer changed the task store while failing closed'
+            Assert-That (-not(Test-Path -LiteralPath (Join-Path $deploy 'refresh.config.json'))) 'the same-name case wrote installed files'
+        }
+        'DisabledPreserved' {
+            Set-SeededRecords @(New-ManagedRecord 10 'Disabled')
+            $result=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile)
+            Assert-That ($result.ExitCode -eq 0) ('install over a disabled task failed: '+$result.Stderr)
+            Assert-That ((Get-TaskRecord 'QwenQuotaRefresh').State -ceq 'Disabled') 'install re-enabled a disabled task'
+            $second=Invoke-Install @()
+            Assert-Match $second.Stdout 'UNCHANGED' 'an identical repeat install of a disabled task was not a no-op'
+            Assert-That ((Get-TaskRecord 'QwenQuotaRefresh').State -ceq 'Disabled') 'repeat install re-enabled a disabled task'
+        }
+        'PrincipalChange' {
+            Set-SeededRecords @(New-ManagedRecord 10)
+            $first=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile)
+            Assert-That ($first.ExitCode -eq 0) ('first install failed: '+$first.Stderr)
+            $rejected=Invoke-Install @('-Principal','someone-else')
+            Assert-That ($rejected.ExitCode -ne 0) 'installer retargeted the task principal without confirmation'
+            Assert-Match $rejected.Stderr 'principal would change' 'the unconfirmed principal change failed for an unrelated reason'
+            Assert-That ((Get-TaskRecord 'QwenQuotaRefresh').PrincipalUserId -ceq 'will') 'rejected principal change rewrote the task'
+            $accepted=Invoke-Install @('-Principal','someone-else','-ConfirmConfigChange')
+            Assert-That ($accepted.ExitCode -eq 0) ('confirmed principal change failed: '+$accepted.Stderr)
+            Assert-That ((Get-TaskRecord 'QwenQuotaRefresh').PrincipalUserId -ceq 'someone-else') 'confirmed principal change was not installed'
+        }
+        'ForeignRollback' {
+            Set-SeededRecords @(New-ManagedRecord 10)
+            $install=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile)
+            Assert-That ($install.ExitCode -eq 0) ('install before rollback failed: '+$install.Stderr)
+            $foreign=New-ManagedRecord 10
+            $foreign.Execute=(Join-Path $env:SystemRoot 'System32\cmd.exe')
+            $foreign.Arguments='/c "C:\other\refresh-qwen-quota.cmd"'
+            Set-SeededRecords @($foreign)
+            $before=Get-DeployState
+            $rollback=Invoke-Install @('-Rollback')
+            Assert-That ($rollback.ExitCode -ne 0) 'rollback replaced a task it no longer owned'
+            Assert-Match $rollback.Stderr 'was replaced' 'foreign rollback was rejected for an unrelated reason'
+            Assert-That ((Get-TaskRecord 'QwenQuotaRefresh').Execute -match 'cmd\.exe$') 'rollback modified the replaced task'
+            Assert-That ((Get-DeployState) -ceq $before) 'the rejected rollback wrote installed files'
+        }
+        'DamagedBackup' {
+            Set-SeededRecords @(New-ManagedRecord 10)
+            [IO.Directory]::CreateDirectory($deploy)|Out-Null
+            [IO.File]::WriteAllText((Join-Path $deploy 'refresh-qwen-quota.ps1'),'legacy-wrapper-before-install',$utf8)
+            $install=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile)
+            Assert-That ($install.ExitCode -eq 0) ('install before rollback failed: '+$install.Stderr)
+            [IO.File]::AppendAllText((Join-Path (Get-OnlyBackup) 'refresh-qwen-quota.ps1'),'tampered',$utf8)
+            $before=Get-DeployState
+            $rollback=Invoke-Install @('-Rollback')
+            Assert-That ($rollback.ExitCode -ne 0) 'rollback applied a backup whose bytes no longer match the manifest'
+            Assert-Match $rollback.Stderr 'hash mismatch' 'the damaged backup was rejected for an unrelated reason'
+            Assert-That ((Get-DeployState) -ceq $before) 'the rejected rollback wrote installed files'
+        }
+        'TraversalBackup' {
+            Set-SeededRecords @(New-ManagedRecord 10)
+            $install=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile)
+            Assert-That ($install.ExitCode -eq 0) ('install before rollback failed: '+$install.Stderr)
+            $source=Join-Path $deploy 'escape-source.txt'
+            [IO.File]::WriteAllText($source,'escaped',$utf8)
+            $backup=Get-OnlyBackup
+            $manifest=Get-Content -LiteralPath (Join-Path $backup 'manifest.json') -Raw|ConvertFrom-Json
+            $manifest.files=@($manifest.files)+[pscustomobject]@{name='..\escape.txt';present=$true;sha256=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash}
+            [IO.File]::WriteAllText((Join-Path $backup 'manifest.json'),($manifest|ConvertTo-Json -Depth 6),$utf8)
+            $before=Get-DeployState
+            $rollback=Invoke-Install @('-Rollback')
+            Assert-That ($rollback.ExitCode -ne 0) 'rollback accepted a manifest path outside the deploy directory'
+            Assert-Match $rollback.Stderr 'owned files' 'the traversal manifest was rejected for an unrelated reason'
+            Assert-That (-not(Test-Path -LiteralPath (Join-Path $root 'escape.txt'))) 'rollback wrote a file outside the deploy directory'
+            Assert-That ((Get-DeployState) -ceq $before) 'the rejected rollback wrote installed files'
+        }
+        'StaleBackup' {
+            Set-SeededRecords @(New-ManagedRecord 10)
+            [IO.Directory]::CreateDirectory($deploy)|Out-Null
+            [IO.File]::WriteAllText((Join-Path $deploy 'refresh-qwen-quota.ps1'),'legacy-wrapper-before-install',$utf8)
+            $install=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile)
+            Assert-That ($install.ExitCode -eq 0) ('install before rollback failed: '+$install.Stderr)
+            $stale=Join-Path $deploy 'backup-29991231-deadbeef'
+            [IO.Directory]::CreateDirectory($stale)|Out-Null
+            [IO.File]::WriteAllText((Join-Path $stale 'refresh-qwen-quota.ps1'),'stale-backup-marker',$utf8)
+            $files=@([ordered]@{name='refresh-qwen-quota.ps1';present=$true;sha256=(Get-FileHash -LiteralPath (Join-Path $stale 'refresh-qwen-quota.ps1') -Algorithm SHA256).Hash})
+            [IO.File]::WriteAllText((Join-Path $stale 'manifest.json'),([ordered]@{createdAt='2999-12-31T00:00:00Z';files=$files}|ConvertTo-Json -Depth 5),$utf8)
+            [IO.File]::WriteAllText((Join-Path $stale 'before-task.json'),([ordered]@{present=$false}|ConvertTo-Json),$utf8)
+            $rollback=Invoke-Install @('-Rollback')
+            Assert-That ($rollback.ExitCode -eq 0) ('rollback did not use the backup the receipt recorded: '+$rollback.Stderr)
+            Assert-That ([IO.File]::ReadAllText((Join-Path $deploy 'refresh-qwen-quota.ps1')) -ceq 'legacy-wrapper-before-install') 'rollback applied a stale backup that the receipt never recorded'
+            Assert-That ((Get-TaskRecord 'QwenQuotaRefresh').Interval -ceq 'PT10M') 'rollback did not restore the recorded task cadence'
+        }
+        'WriteFailure' {
+            Set-SeededRecords @(New-ManagedRecord 10)
+            $first=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile)
+            Assert-That ($first.ExitCode -eq 0) ('first install failed: '+$first.Stderr)
+            $receiptPath=Join-Path $deploy 'install-receipt.json'
+            (Get-Item -LiteralPath $receiptPath).IsReadOnly=$true
+            $otherCache=Join-Path $deploy 'other-cache.json'
+            $result=Invoke-Install @('-CacheFile',$otherCache,'-ConfirmConfigChange')
+            Assert-That ($result.ExitCode -ne 0) 'installer reported success although the receipt could not be written'
+            Assert-Match $result.Stderr 'rolled back' 'a failed receipt write was not rolled back'
+            Assert-That ($result.Stderr -notmatch 'rollback also failed') ('the rollback after the failed receipt write did not complete: '+$result.Stderr)
+            Assert-That ($result.Stdout -notmatch 'INSTALLED') 'installer claimed an install it did not complete'
+            $config=Get-Content -LiteralPath (Join-Path $deploy 'refresh.config.json') -Raw|ConvertFrom-Json
+            Assert-That ($config.cacheFile -ceq $cacheFile) 'the failed install left the new cache path cut over'
+            $restored=Get-Content -LiteralPath $receiptPath -Raw|ConvertFrom-Json
+            Assert-That ($restored.plan.cacheFile -ceq $cacheFile) 'the failed install left a receipt for the new configuration'
+        }
+        'ReadbackMismatch' {
+            Set-SeededRecords @(New-ManagedRecord 10)
+            foreach($field in @('LogonType','RunLevel','DisallowStartIfOnBatteries','StopIfGoingOnBatteries','StartWhenAvailable','ActionCount')){
+                $result=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile) @{QWEN_INSTALL_FAKE_MANGLE=$field}
+                Assert-That ($result.ExitCode -ne 0) ('installer accepted a readback with the wrong '+$field)
+                Assert-Match $result.Stderr 'readback mismatch' ('the wrong '+$field+' was not rejected by the readback comparison')
+                Assert-That ((Get-TaskRecord 'QwenQuotaRefresh').Interval -ceq 'PT10M') ('the rejected '+$field+' left the new cadence installed: '+$result.Stderr)
+            }
         }
         'LaunchChain' {
             Set-SeededRecords @(New-ManagedRecord 10)

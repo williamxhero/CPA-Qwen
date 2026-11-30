@@ -87,17 +87,24 @@ the cache/helper paths either from the explicit parameters or from the existing
 path parameters re-reads the recorded configuration.
 
 An identical repeat install prints `UNCHANGED` and writes nothing new. Changing
-a cache/helper path requires `-ConfirmConfigChange`; without it the installer
-fails closed.
+a cache/helper path requires `-ConfirmConfigChange`, and so does retargeting the
+principal of an installed task with `-Principal`; without it the installer
+fails closed. A task that was `Disabled` stays disabled: the installer registers
+the definition and disables it again.
 
 The installer fails closed, before writing, when:
 
 - the task name exists with a non-managed action (ownership is not inferred
   from a stale receipt);
+- the task carries more than one action or trigger, so another writer or
+  schedule shares the definition;
+- a task with the same name exists in another task folder;
 - the task is currently running;
-- another task references the same deploy directory or cache file;
+- another task's action references the same deploy directory or cache file;
 - the helper or official CLI path is missing;
 - the requested configuration differs from the installed one without
+  `-ConfirmConfigChange`;
+- the requested principal differs from the installed one without
   `-ConfirmConfigChange`.
 
 After install, verify the readback rather than trusting the write:
@@ -111,7 +118,9 @@ Get-Content 'C:\ProgramData\cpa-qwen-quota\install-readback.json'
 
 Expected: one action `wscript.exe //B //Nologo "<deploy>\refresh-qwen-quota-hidden.vbs"`,
 `Interval = PT3M`, `MultipleInstances = IgnoreNew`, and the preserved principal.
-The installer itself performs the same readback and rolls back on mismatch.
+The installer performs the same readback and rolls back on mismatch, comparing
+the action and trigger count, principal, logon type, run level, enabled state,
+and the battery/start-when-available policies.
 
 ## Manual login (the only renewal path)
 
@@ -160,20 +169,34 @@ means the helper could not be started (check the recorded helper path).
 
 Every non-no-op install backs up the previous launcher, config and receipt
 files and the previous exported task definition under `backup-<utc>-<id>/`
-with a SHA-256 manifest. Roll the latest one back with:
+with a SHA-256 manifest. `install-receipt.json` records which of those
+directories belongs to the current install, and only that one is applied. Roll
+back with:
 
 ```powershell
 & 'D:\WILL\AGENT\CPA\CPA-Qwen\ops\install-qwen-quota-refresh.ps1' -Rollback `
   -DeployDirectory 'C:\ProgramData\cpa-qwen-quota'
 ```
 
-Rollback restores the file bytes, removes files that did not exist before,
-restores the task definition, and verifies the restored action, cadence and
-principal. If a backup cannot be verified it fails instead of reporting a
-rollback. Keep backups until the deployment is accepted; prune old
+Rollback verifies the whole backup before writing anything: the manifest must
+name exactly the five owned files, every recorded hash must still match, and
+the saved definition must name this root task. It refuses, leaving the deploy
+directory untouched, when the task was replaced by another definition, is
+running, or when the backup no longer matches. After restoring it re-checks the
+file hashes, the restored action, cadence, principal and enabled state, and
+prints `ROLLED BACK` only then; a failed restore is reported as
+`rollback failed: ...`. A stale `backup-*` directory from an earlier install is
+never applied. Keep backups until the deployment is accepted; prune old
 `backup-*` directories manually (they are never deleted automatically).
 
 ## Limits
+
+The refresh has no wrapper-level watchdog. It starts one helper process, waits
+for it, and never retries. The bounds are the helper's own `--timeout 15s`, the
+task's five minute execution limit and `MultipleInstances=IgnoreNew`, so no
+second refresh overlaps. If a helper ignores its own timeout, the task limit
+ends the scheduled instance but the wrapper does not find or kill descendant
+processes it does not own; that cleanup would be a separate decision.
 
 This entry point owns the task definition and the wrapper only. It does not
 build or install the helper or the official CLI, does not prove selected
