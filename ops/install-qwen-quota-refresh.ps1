@@ -161,6 +161,25 @@ function Read-InstalledConfig([string]$Directory){
     return $null
 }
 function Test-SameText($A,$B){return ([string]$A -ieq [string]$B)}
+# Task Scheduler reports its own canonical spelling of an account ('will' can
+# read back as 'PC-HOME\will'). Equal text is enough; otherwise both spellings
+# must resolve to the same SID. A name Windows cannot resolve never matches, so
+# an unknown principal can neither pass the change guard nor the readback.
+function Get-PrincipalSid([string]$Name){
+    $text=[string]$Name
+    if(-not $text){return $null}
+    try{return (New-Object Security.Principal.SecurityIdentifier -ArgumentList $text)}catch{}
+    try{return (New-Object Security.Principal.NTAccount -ArgumentList $text).Translate([Security.Principal.SecurityIdentifier])}catch{return $null}
+}
+function Test-SamePrincipal($A,$B){
+    $left=[string]$A; $right=[string]$B
+    if(-not $left -or -not $right){return $false}
+    if($left -ieq $right){return $true}
+    $leftSid=Get-PrincipalSid $left
+    $rightSid=Get-PrincipalSid $right
+    if($null -eq $leftSid -or $null -eq $rightSid){return $false}
+    return ([string]$leftSid -ieq [string]$rightSid)
+}
 function Get-FileHashText([string]$Path){if(Test-Path -LiteralPath $Path){return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash}return ''}
 
 # ---- backup and rollback ---------------------------------------------------
@@ -248,9 +267,10 @@ function Restore-Backup([string]$BackupPath,[string]$Directory,$Paths,[string]$N
         if($null -eq $record){throw 'rollback did not restore the scheduled task'}
         if(-not(Test-SameText $record.TaskName $Name)){throw 'rollback restored another task'}
         if(-not(Test-SameText $record.TaskPath '\')){throw 'rollback restored the task outside the root folder'}
-        foreach($field in @('Execute','Arguments','Interval','PrincipalUserId')){
+        foreach($field in @('Execute','Arguments','Interval')){
             if(-not(Test-SameText $record.$field $snapshot.$field)){throw ('rollback mismatch: '+$field)}
         }
+        if(-not(Test-SamePrincipal $record.PrincipalUserId $snapshot.PrincipalUserId)){throw 'rollback mismatch: PrincipalUserId'}
         if($disabled -ne ([string]$record.State -eq 'Disabled')){throw 'rollback mismatch: enabled state'}
     }else{
         if(Get-QwenTaskRecord $Name){Remove-QwenTaskRecord $Name}
@@ -339,10 +359,13 @@ foreach($record in @(Get-QwenTaskRecords)){
     $label=[string]$record.TaskName
     if($record.TaskPath -ne '\'){$label+=' at '+[string]$record.TaskPath}
     if($record.TaskName -eq $TaskName){$conflicts+=$label;continue}
-    foreach($action in @(Get-RecordActions $record)){
-        if(([string]$action.Arguments).IndexOf($DeployDirectory,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or
-           ([string]$action.Execute).IndexOf($DeployDirectory,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or
-           ([string]$action.Arguments).IndexOf($wanted.CacheFile,[StringComparison]::OrdinalIgnoreCase) -ge 0){
+    # The scan uses its own variable: reusing $action would replace the desired
+    # managed action with the last action of any unrelated task (a COM handler
+    # has no Execute at all).
+    foreach($scannedAction in @(Get-RecordActions $record)){
+        if(([string]$scannedAction.Arguments).IndexOf($DeployDirectory,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+           ([string]$scannedAction.Execute).IndexOf($DeployDirectory,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+           ([string]$scannedAction.Arguments).IndexOf($wanted.CacheFile,[StringComparison]::OrdinalIgnoreCase) -ge 0){
             $conflicts+=$label
             break
         }
@@ -351,7 +374,7 @@ foreach($record in @(Get-QwenTaskRecords)){
 if($conflicts.Count -ne 0){throw ('another task already owns this refresh target: '+(($conflicts|Sort-Object) -join ', '))}
 
 $principalUser=if($Principal){$Principal}elseif($existing -and $existing.PrincipalUserId){$existing.PrincipalUserId}else{[Security.Principal.WindowsIdentity]::GetCurrent().Name}
-if($Principal -and $existing -and $existing.PrincipalUserId -and -not(Test-SameText $existing.PrincipalUserId $Principal) -and -not $ConfirmConfigChange){
+if($Principal -and $existing -and $existing.PrincipalUserId -and -not(Test-SamePrincipal $existing.PrincipalUserId $Principal) -and -not $ConfirmConfigChange){
     throw 'principal would change from the installed task user; rerun with -ConfirmConfigChange to accept it'
 }
 # A disabled task stays disabled: registering a definition enables it, so the
@@ -381,7 +404,7 @@ $desiredInterval='PT'+$IntervalMinutes+'M'
 $currentLauncher=if(Test-Path -LiteralPath $paths.Launcher){[IO.File]::ReadAllText($paths.Launcher)}else{''}
 $currentConfig=if(Test-Path -LiteralPath $paths.Config){[IO.File]::ReadAllText($paths.Config)}else{''}
 $alreadyCurrent=$managed -and
-    $existing.PrincipalUserId -ieq $principalUser -and
+    (Test-SamePrincipal $existing.PrincipalUserId $principalUser) -and
     $existing.LogonType -ieq $logonType -and
     $existing.RunLevel -ieq $runLevel -and
     $existing.Interval -ieq $desiredInterval -and
@@ -413,7 +436,7 @@ try{
     if(-not(Test-SameText $readback.Arguments $action.Arguments)){throw 'readback mismatch: launcher arguments'}
     if(-not(Test-SameText $readback.Interval $desiredInterval)){throw ('readback mismatch: cadence '+$readback.Interval)}
     if(-not(Test-SameText $readback.MultipleInstances 'IgnoreNew')){throw 'readback mismatch: multiple instances policy'}
-    if(-not(Test-SameText $readback.PrincipalUserId $principalUser)){throw 'readback mismatch: principal'}
+    if(-not(Test-SamePrincipal $readback.PrincipalUserId $principalUser)){throw 'readback mismatch: principal'}
     if(-not(Test-SameText $readback.LogonType $logonType)){throw 'readback mismatch: logon type'}
     if(-not(Test-SameText $readback.RunLevel $runLevel)){throw 'readback mismatch: run level'}
     if(([bool]$readback.DisallowStartIfOnBatteries) -ne ([bool]$settings.DisallowStartIfOnBatteries)){throw 'readback mismatch: start on batteries policy'}

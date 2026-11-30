@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)][string]$ArtifactDirectory,
-    [ValidateSet('PlanOnly','Install','Reinstall','ForeignTask','SecondAction','SameNameElsewhere','ActiveTask','ConflictingWriter','MissingHelper','ConfigChange','DisabledPreserved','PrincipalChange','ReadbackMismatch','Rollback','ForeignRollback','DamagedBackup','TraversalBackup','StaleBackup','WriteFailure','LaunchChain')][string]$Case='Install'
+    [ValidateSet('PlanOnly','Install','Reinstall','ForeignTask','SecondAction','SameNameElsewhere','ActiveTask','ConflictingWriter','UnrelatedComAction','PrincipalCanonical','MissingHelper','ConfigChange','DisabledPreserved','PrincipalChange','ReadbackMismatch','Rollback','ForeignRollback','DamagedBackup','TraversalBackup','StaleBackup','WriteFailure','LaunchChain')][string]$Case='Install'
 )
 $ErrorActionPreference='Stop'
 if(Test-Path -LiteralPath $ArtifactDirectory){throw 'Use a fresh private artifact directory'}
@@ -143,6 +143,9 @@ function Save-QwenTaskRecord($Record){
             StartWhenAvailable=[bool]$Record.StartWhenAvailable;DisallowStartIfOnBatteries=[bool]$Record.DisallowStartIfOnBatteries
             StopIfGoingOnBatteries=[bool]$Record.StopIfGoingOnBatteries
         }
+        # A real scheduler returns its own canonical spelling of the account;
+        # the isolated store does the same through this variable.
+        if($env:QWEN_INSTALL_FAKE_CANONICAL_PRINCIPAL){$entry.PrincipalUserId=[string]$env:QWEN_INSTALL_FAKE_CANONICAL_PRINCIPAL}
         $entry.Xml=(ConvertTo-Json -InputObject $entry -Depth 5)
         # An isolated store can report one field back wrong, so the installer's
         # readback comparison is exercised field by field.
@@ -254,6 +257,46 @@ function Remove-QwenTaskRecord([string]$Name){ Write-FakeRecords (@(Read-FakeRec
             Assert-That ($result.ExitCode -ne 0) 'installer added a duplicate writer'
             Assert-Match $result.Stderr 'another task already owns' 'duplicate writer failed for an unrelated reason'
             Assert-That (@(Get-StoreRecords).Count -eq 2) 'installer changed the task store while failing closed'
+        }
+        'UnrelatedComAction' {
+            # A real unrelated task can carry a clean executable action followed
+            # by a COM handler action that has no Execute at all. Scanning that
+            # task must not replace the action this installer resolved for its
+            # own definition.
+            $unrelated=New-ManagedRecord 10
+            $unrelated.TaskName='UnrelatedCleanAndComHandler'
+            $unrelated.Execute=(Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+            $unrelated.Arguments='-NoProfile -Command "exit 0"'
+            $unrelated.Actions=@(
+                [ordered]@{Execute=$unrelated.Execute;Arguments=$unrelated.Arguments},
+                [ordered]@{Execute='';Arguments=''}
+            )
+            Set-SeededRecords @((New-ManagedRecord 10),$unrelated)
+            $result=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile)
+            Assert-That ($result.ExitCode -eq 0) ('install failed after scanning an unrelated COM handler: '+$result.Stderr)
+            $task=Get-TaskRecord 'QwenQuotaRefresh'
+            Assert-Match ([string]$task.Execute) '\\System32\\wscript\.exe$' ('an unrelated COM handler replaced the desired launcher: '+[string]$task.Execute)
+            Assert-That ([string]$task.Arguments -ceq ('//B //Nologo "'+(Join-Path $deploy 'refresh-qwen-quota-hidden.vbs')+'"')) ('an unrelated COM handler replaced the desired arguments: '+[string]$task.Arguments)
+            Assert-That (@(Get-StoreRecords).Count -eq 2) 'the install did not keep the unrelated task record'
+            $readback=Get-Content -LiteralPath (Join-Path $deploy 'install-readback.json') -Raw|ConvertFrom-Json
+            Assert-That ([string]$readback.Arguments -ceq [string]$task.Arguments) 'readback did not record the desired arguments'
+        }
+        'PrincipalCanonical' {
+            # Windows returns its own spelling of an account: a SID-form name
+            # reads back as BUILTIN\Administrators. Identity must be compared by
+            # SID, while an unresolvable name never matches.
+            $record=New-ManagedRecord 10
+            $record.PrincipalUserId='BUILTIN\Administrators'
+            Set-SeededRecords @($record)
+            $result=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile,'-Principal','S-1-5-32-544') @{QWEN_INSTALL_FAKE_CANONICAL_PRINCIPAL='BUILTIN\Administrators'}
+            Assert-That ($result.ExitCode -eq 0) ('install rejected the same principal in another Windows spelling: '+$result.Stderr)
+            $task=Get-TaskRecord 'QwenQuotaRefresh'
+            Assert-That ([string]$task.PrincipalUserId -ceq 'BUILTIN\Administrators') ('install readback principal is '+[string]$task.PrincipalUserId)
+            $readback=Get-Content -LiteralPath (Join-Path $deploy 'install-readback.json') -Raw|ConvertFrom-Json
+            Assert-That ([string]$readback.PrincipalUserId -ceq 'BUILTIN\Administrators') 'install readback did not record the canonical principal'
+            $unresolved=Invoke-Install @('-QuotaExecutable',$helper,'-BlPath',$helper,'-CacheFile',$cacheFile,'-Principal','NoSuchMachine\will')
+            Assert-That ($unresolved.ExitCode -ne 0) 'installer treated an unresolvable principal as the installed account'
+            Assert-Match $unresolved.Stderr 'principal would change' 'an unresolvable principal failed for an unrelated reason'
         }
         'MissingHelper' {
             Set-StoreRecords @()
