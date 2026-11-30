@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -77,7 +78,9 @@ func codingPlanAttemptProcess(t *testing.T) (args []string, cache, sidecar, capt
 	return append(codingBLArgs(shim), "--cache-file", cache), cache, sidecar, capture, response
 }
 
-func readPublicAttempt(t *testing.T, path, state string) map[string]json.RawMessage {
+// readPublicAttempt pins the exact public receipt shape. Only a terminal failed
+// frame may carry errorCode, and only the allowlisted configured-lane codes.
+func readPublicAttempt(t *testing.T, path, state string, errorCode ...string) map[string]json.RawMessage {
 	t.Helper()
 	body, err := os.ReadFile(path)
 	if err != nil {
@@ -93,6 +96,16 @@ func readPublicAttempt(t *testing.T, path, state string) map[string]json.RawMess
 	}
 	if state == "success" {
 		expected["observedAt"], expected["cacheSHA256"] = true, true
+	}
+	if state != "failed" && len(errorCode) != 0 {
+		t.Fatalf("%s receipt must not carry a failure code: %s", state, body)
+	}
+	if state == "failed" && len(errorCode) != 0 {
+		want, _ := json.Marshal(errorCode[0])
+		if !bytes.Equal(fields["errorCode"], want) {
+			t.Fatalf("failed receipt code does not match %s: %s", errorCode[0], body)
+		}
+		expected["errorCode"] = true
 	}
 	if len(fields) != len(expected) {
 		t.Fatalf("missing or extra fields in %s receipt: %s", state, body)
@@ -114,6 +127,98 @@ func readPublicAttempt(t *testing.T, path, state string) map[string]json.RawMess
 		}
 	}
 	return fields
+}
+
+func TestCodingPlanAttemptFailedFramePublishesOnlyBoundedCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name, response, exit, want string
+	}{
+		// Missing console login is the one failure an operator must act on.
+		{"missing-login", `{"error":{"code":3,"message":"private-secret"}}`, "3", "not_logged_in"},
+		// A readable but incomplete reading is a parse failure, not a login fact.
+		{"incomplete-reading", `{"instanceType":"pro","per5Hour":{"usedQuota":1,"totalQuota":2,"percentage":0.5,"resetTime":1786000000000}}`, "0", "invalid_quota"},
+		// Any other CLI failure stays a response fault.
+		{"cli-failure", ``, "4", "invalid_response"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args, cache, sidecar, capture, response := codingPlanAttemptProcess(t)
+			if err := os.WriteFile(response, []byte(tc.response), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CODING_TEST_BL_EXIT", tc.exit)
+			var out, diagnostics bytes.Buffer
+			if code := RunCLI(context.Background(), args, &out, &diagnostics); code != 1 {
+				t.Fatalf("failed refresh emitted success: exit=%d output=%s", code, out.String())
+			}
+			assertBLFailure(t, out.Bytes(), tc.want)
+			running := readPublicAttempt(t, capture, "running")
+			failed := readPublicAttempt(t, sidecar, "failed", tc.want)
+			if !bytes.Equal(running["startedAt"], failed["startedAt"]) {
+				t.Fatal("failure not bound to the current attempt")
+			}
+			if _, err := os.Stat(cache); !os.IsNotExist(err) {
+				t.Fatal("failed refresh created a cache", err)
+			}
+			if strings.Contains(string(failed["errorCode"])+out.String()+diagnostics.String(), "private-secret") {
+				t.Fatal("failure code or output leaked raw diagnostics")
+			}
+		})
+	}
+}
+
+func TestCodingPlanAttemptLaterSuccessClearsFailureCode(t *testing.T) {
+	args, cache, sidecar, _, response := codingPlanAttemptProcess(t)
+	if err := os.WriteFile(response, []byte(`{"error":{"code":3,"message":"private-secret"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODING_TEST_BL_EXIT", "3")
+	var out, diagnostics bytes.Buffer
+	if code := RunCLI(context.Background(), args, &out, &diagnostics); code != 1 {
+		t.Fatal("failed refresh emitted success", code, out.String())
+	}
+	readPublicAttempt(t, sidecar, "failed", "not_logged_in")
+	if err := os.WriteFile(response, []byte(codingBLFixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODING_TEST_BL_EXIT", "0")
+	out.Reset()
+	if code := RunCLI(context.Background(), args, &out, &diagnostics); code != 0 {
+		t.Fatalf("recovered refresh failed: exit=%d output=%s", code, out.String())
+	}
+	completed := readPublicAttempt(t, sidecar, "success")
+	saved, err := os.ReadFile(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(saved)
+	wantHash, _ := json.Marshal(hex.EncodeToString(sum[:]))
+	if !bytes.Equal(completed["cacheSHA256"], wantHash) || len(completed["observedAt"]) == 0 {
+		t.Fatal("success receipt lost its exact cache binding", string(completed["cacheSHA256"]))
+	}
+}
+
+func TestCodingPlanAttemptErrorCodeAllowlist(t *testing.T) {
+	for code, want := range map[string]string{
+		"not_logged_in":       "not_logged_in",
+		"timeout":             "timeout",
+		"invalid_quota":       "invalid_quota",
+		"invalid_response":    "invalid_response",
+		"needs_configuration": "needs_configuration",
+		"network_error":       "",
+		"http_error":          "",
+		"rpc_error":           "",
+		"stale_cache":         "",
+		"invalid_cache":       "",
+		"cache_file_error":    "",
+		"cache_attempt_error": "",
+	} {
+		if got := codingPlanAttemptErrorCode(failure(code, "controlled")); got != want {
+			t.Fatalf("code %s mapped to %q, want %q", code, got, want)
+		}
+	}
+	if got := codingPlanAttemptErrorCode(errors.New("exit status 1")); got != "" {
+		t.Fatalf("uncontrolled error became receipt code %q", got)
+	}
 }
 
 func TestCodingPlanAttemptSuccessPublishesRunningBeforeCLIAndMatchingCache(t *testing.T) {
@@ -171,7 +276,7 @@ func TestCodingPlanAttemptFailedRefreshInvalidatesRecentSuccessWithoutChangingCa
 	}
 	assertBLFailure(t, out.Bytes(), "not_logged_in")
 	running := readPublicAttempt(t, capture, "running")
-	failed := readPublicAttempt(t, sidecar, "failed")
+	failed := readPublicAttempt(t, sidecar, "failed", "not_logged_in")
 	if !bytes.Equal(running["startedAt"], failed["startedAt"]) {
 		t.Fatal("failure not bound to current attempt")
 	}

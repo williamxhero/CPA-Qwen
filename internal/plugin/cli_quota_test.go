@@ -35,6 +35,9 @@ func TestCLIQuotaFixtureProcess(t *testing.T) {
 		case "stale-cache":
 			fmt.Print(`{"error":"stale_cache","message":"quota cache exceeds --max-age; refresh it before reading"}`)
 			os.Exit(1)
+		case "invalid-cache":
+			fmt.Print(`{"error":"invalid_cache","message":"coding_plan_cache_requires_complete_strict_protocol"}`)
+			os.Exit(1)
 		case "must-not-execute":
 			fmt.Print(`{"error":"synthetic_helper_executed","message":"invalid product or mixed transport reached the subprocess"}`)
 			os.Exit(2)
@@ -93,6 +96,24 @@ func TestCLIQuotaStaleCacheFailureIsNotQuerySuccess(t *testing.T) {
 	resp, cards := managementUsage(t, m, `{}`)
 	if resp.StatusCode != 200 || len(cards) != 1 || cards[0].QueryStatus != "failed" || cards[0].Error == nil || *cards[0].Error != "stale_cache: quota cache exceeds --max-age; refresh it before reading" || len(cards[0].Windows) != 0 || len(cards[0].Metrics) != 0 {
 		t.Fatalf("stale cache was accepted or its own helper error was lost: %s", resp.Body)
+	}
+}
+
+func TestCLIQuotaCacheOnlyKeepsItsSanitizedCacheError(t *testing.T) {
+	// A corrupt or old cache stays a cache parse fact for the configured lane. It
+	// is never reported as a login, network or quota statement.
+	m := managementCommandManager(t, "coding")
+	m.cfg.CommandArgs = []string{
+		"-test.run=^TestCLIQuotaFixtureProcess$", "--", "--cli-quota-fixture", "invalid-cache",
+		"--source=coding-plan", "--protocol=qwen-coding-plan-v1",
+		"--cache-only", "--cache-file=synthetic", "--max-age=15m",
+	}
+	resp, cards := managementUsage(t, m, `{}`)
+	if resp.StatusCode != 200 || len(cards) != 1 || cards[0].QueryStatus != "failed" || cards[0].Error == nil || *cards[0].Error != "invalid_cache: coding_plan_cache_requires_complete_strict_protocol" || len(cards[0].Windows) != 0 {
+		t.Fatalf("cache-only lost its own sanitized error: %s", resp.Body)
+	}
+	if strings.Contains(*cards[0].Error, "login") || strings.Contains(*cards[0].Error, "not_logged_in") {
+		t.Fatalf("corrupt cache was presented as a login fact: %s", resp.Body)
 	}
 }
 

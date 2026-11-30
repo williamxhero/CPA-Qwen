@@ -38,7 +38,7 @@ PowerShell is started with `-NonInteractive -WindowStyle Hidden`.
 | `refresh.out.log` | wrapper | latest helper stdout (the frozen JSON contract) |
 | `refresh.err.log` | wrapper | latest helper stderr, or a sanitized wrapper error |
 | `refresh.result.json` | wrapper | latest attempt receipt: `exitCode`, `errorCode`, `completedAt` only |
-| `<CacheFile>` and `<CacheFile>.attempt.json` | helper | last successful reading and the latest attempt receipt |
+| `<CacheFile>` and `<CacheFile>.attempt.json` | helper | last successful reading and the latest attempt receipt (`running`/`success`/`failed`, bounded `errorCode` on `failed`) |
 | `backup-<utc>-<id>/` | installer | previous launcher/config/task definition with SHA-256 manifest |
 
 The wrapper writes no cache and no suppression marker. Only the helper writes
@@ -122,6 +122,25 @@ The installer performs the same readback and rolls back on mismatch, comparing
 the action and trigger count, principal, logon type, run level, enabled state,
 and the battery/start-when-available policies.
 
+## Prove which build is installed
+
+The package version is this repository's `VERSION` file (the plugin reports the
+same value as registration metadata); the candidate pin also records the commit,
+not a filename or a timestamp. Nothing here needs a new helper switch:
+
+```powershell
+Get-Content '<this checkout>\VERSION'                      # candidate package version
+$helper = 'D:\WILL\AGENT\CPA\runtime\CPA-Core\tools\bailian-quota.exe'
+go version -m $helper                                      # vcs.revision / vcs.modified when built in a checkout
+(Get-FileHash -LiteralPath 'C:\ProgramData\cpa-qwen-quota\refresh-qwen-quota.ps1' -Algorithm SHA256).Hash
+(Get-FileHash -LiteralPath '<this checkout>\ops\refresh-qwen-quota.ps1' -Algorithm SHA256).Hash
+```
+
+The two wrapper hashes must be identical; the installer performs the same
+comparison and rolls back on mismatch. Compare `vcs.revision` with the accepted
+candidate commit and treat `vcs.modified=true` as a local build rather than the
+pinned candidate.
+
 ## Manual login (the only renewal path)
 
 There is no automatic login or popup. When `refresh.result.json` reports
@@ -158,7 +177,9 @@ itself, and do not add a second refresh writer.
 2. `refresh.out.log` — the helper's frozen JSON contract for the latest run.
 3. `refresh.err.log` — helper stderr, or the sanitized wrapper failure.
 4. `<CacheFile>.attempt.json` — `running` / `success` / `failed` with its
-   timestamps; `failed` must never be read as a current success.
+   timestamps; a `failed` frame may also carry the bounded `errorCode`
+   (`not_logged_in`, `timeout`, `invalid_quota`, `invalid_response`,
+   `needs_configuration`). `failed` must never be read as a current success.
 5. Task Scheduler history — `LastTaskResult` mirrors the helper exit code.
 
 Common cases: `not_logged_in` needs the manual login above; `invalid_response`
