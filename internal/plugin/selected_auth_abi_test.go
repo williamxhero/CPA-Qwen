@@ -159,13 +159,15 @@ func TestZeroKeyRegistrationSkipsCatalogNetworkAndMaterialization(t *testing.T) 
 		t.Fatalf("zero-key registration wrote %d auth records", n)
 	}
 	var result struct {
-		Metadata map[string]json.RawMessage `json:"metadata"`
+		Capabilities struct {
+			SelectedModelRefresh bool `json:"selected_model_refresh"`
+		} `json:"capabilities"`
 	}
 	if err := json.Unmarshal(env.Result, &result); err != nil {
 		t.Fatal(err)
 	}
-	if got := string(result.Metadata["selected_model_refresh"]); got != `"true"` {
-		t.Fatalf("selected_model_refresh = %s, want the literal string true", got)
+	if !result.Capabilities.SelectedModelRefresh {
+		t.Fatal("registration did not advertise selected_model_refresh as a Core capability")
 	}
 }
 

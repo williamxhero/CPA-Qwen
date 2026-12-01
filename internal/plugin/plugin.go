@@ -205,20 +205,13 @@ type capabilities struct {
 	ExecutorOutputFormats []string                     `json:"executor_output_formats,omitempty"`
 	QuotaProvider         bool                         `json:"quota_provider"`
 	ManagementAPI         bool                         `json:"management_api"`
+	SelectedModelRefresh  bool                         `json:"selected_model_refresh"`
 }
 
 type registrationResult struct {
-	SchemaVersion uint32               `json:"schema_version"`
-	Metadata      registrationMetadata `json:"metadata"`
-	Capabilities  capabilities         `json:"capabilities"`
-}
-
-// registrationMetadata is the host metadata plus this plugin's additive
-// discovery capability marker. pluginapi.Metadata has no extension map, so the
-// marker is a literal string "true"; the host ignores keys it does not read.
-type registrationMetadata struct {
-	pluginapi.Metadata
-	SelectedModelRefresh string `json:"selected_model_refresh"`
+	SchemaVersion uint32             `json:"schema_version"`
+	Metadata      pluginapi.Metadata `json:"metadata"`
+	Capabilities  capabilities       `json:"capabilities"`
 }
 
 func pluginConfigFields() []pluginapi.ConfigField {
@@ -244,16 +237,13 @@ func registrationEnvelope() []byte {
 	formats := []string{"openai", "claude", "openai.chat_completions", "anthropic.messages"}
 	return okEnvelope(registrationResult{
 		SchemaVersion: pluginabi.SchemaVersion,
-		Metadata: registrationMetadata{
-			Metadata: pluginapi.Metadata{
-				Name:             "QWen Plan API Key",
-				Logo:             "/v0/resource/plugins/" + pluginName + "/logo.svg",
-				Version:          pluginVersion,
-				Author:           pluginName,
-				GitHubRepository: githubRepoURL,
-				ConfigFields:     pluginConfigFields(),
-			},
-			SelectedModelRefresh: "true",
+		Metadata: pluginapi.Metadata{
+			Name:             "QWen Plan API Key",
+			Logo:             "/v0/resource/plugins/" + pluginName + "/logo.svg",
+			Version:          pluginVersion,
+			Author:           pluginName,
+			GitHubRepository: githubRepoURL,
+			ConfigFields:     pluginConfigFields(),
 		},
 		Capabilities: capabilities{
 			ModelProvider:         true,
@@ -264,6 +254,7 @@ func registrationEnvelope() []byte {
 			ExecutorOutputFormats: formats,
 			QuotaProvider:         true,
 			ManagementAPI:         true,
+			SelectedModelRefresh:  true,
 		},
 	})
 }
