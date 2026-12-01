@@ -79,3 +79,29 @@ func InferProduct(baseURL string) Product {
 	}
 	return ProductUnknown
 }
+
+// ValidateProductHost rejects a declaration that contradicts the plan family
+// of its own endpoint. Both mismatch directions fail, so a record can never be
+// moved to the other family. A Coding Plan declaration is accepted only on an
+// official Coding Plan host because no other catalog path is documented; a
+// Token Plan declaration is safe on a custom host because its catalog stays on
+// that record's own endpoint. An empty endpoint is deferred to the caller that
+// resolves it.
+func ValidateProductHost(product Product, baseURL string) error {
+	if product == ProductUnknown || strings.TrimSpace(baseURL) == "" {
+		return nil
+	}
+	switch product {
+	case ProductTokenPlan:
+		if inferred := InferProduct(baseURL); inferred != ProductUnknown && inferred != ProductTokenPlan {
+			return fmt.Errorf("declared product contradicts its endpoint")
+		}
+	case ProductCodingPlan:
+		if !IsCodingPlanHost(baseURL) {
+			return fmt.Errorf("declared product contradicts its endpoint")
+		}
+	default:
+		return fmt.Errorf("unsupported product")
+	}
+	return nil
+}

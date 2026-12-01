@@ -457,12 +457,21 @@ func (m *Manager) handleModels(method string, request []byte) ([]byte, error) {
 		m.logSelectedModelFailure("selected auth catalog unavailable", err)
 		return ErrEnvelope("unavailable", err.Error()), nil
 	}
-	cat, refreshErr := m.selectedCatalog(context.Background(), sel, endpoint, ext.HostCallbackID, selectedCatalogModeFor(ext.Refresh), cfg)
+	cat, refreshErr := m.selectedCatalog(context.Background(), sel, endpoint, ext.HostCallbackID, selectedCatalogModeFor(ext), cfg)
 	if refreshErr != nil {
 		// Classified category text from the catalog package: no key, no URL.
-		m.logSelectedModelFailure("selected auth catalog refresh failed", refreshErr)
+		m.logSelectedModelFailure("selected auth catalog unavailable", refreshErr)
+		// A successful answer is the credential's whole model set: never
+		// acknowledge a fetch we could not complete, and never publish an empty
+		// catalog in place of the last good snapshot. An honest empty upstream
+		// answer still takes the success path above.
+		message := "selected auth catalog unavailable"
+		if ext.Refresh {
+			message = "selected auth catalog refresh failed"
+		}
+		return ErrEnvelope("unavailable", message), nil
 	}
-	debugTrace("model for_auth selected_present=%t refresh=%t models=%d", true, ext.Refresh, len(modelResponse(cat).Models))
+	debugTrace("model for_auth selected_present=%t refresh=%t ensure=%t models=%d", true, ext.Refresh, ext.Ensure, len(modelResponse(cat).Models))
 	return okEnvelope(modelResponse(cat)), nil
 }
 

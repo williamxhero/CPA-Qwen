@@ -53,8 +53,34 @@ func TestAuthProviderAliasesAndFilenameFallback(t *testing.T) {
 	}
 }
 
-func TestAuthProviderMalformedRecognizedInput(t *testing.T) {
+// TestAuthParseValidatesPersistedProduct makes enrollment use the same product
+// resolver as discovery: a malformed or endpoint-contradictory declaration
+// never reaches Core as a persisted credential.
+func TestAuthParseValidatesPersistedProduct(t *testing.T) {
+	p := authProvider{}
+	for name, raw := range map[string]string{
+		"token plan on the coding host": `{"type":"qwen","api_key":"sk-enroll-secret","base_url":"https://coding.dashscope.aliyuncs.com/v1","product":"token-plan"}`,
+		"coding plan on the token host": `{"type":"qwen","api_key":"sk-enroll-secret","base_url":"https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1","product":"coding-plan"}`,
+		"unknown product":               `{"type":"qwen","api_key":"sk-enroll-secret","base_url":"https://custom.test/v1","product":"enterprise"}`,
+		"non-string product":            `{"type":"qwen","api_key":"sk-enroll-secret","base_url":"https://custom.test/v1","product":42}`,
+	} {
+		parsed, err := p.ParseAuth(context.Background(), pluginapi.AuthParseRequest{Provider: ProviderID, RawJSON: []byte(raw)})
+		if err == nil || parsed.Handled {
+			t.Fatalf("%s enrolled: %#v, err=%v", name, parsed, err)
+		}
+		if err.Error() != "qwen auth record declares an unsupported product" || strings.Contains(err.Error(), "sk-enroll-secret") {
+			t.Fatalf("%s enrollment error = %q", name, err.Error())
+		}
+	}
 
+	valid := []byte(`{"type":"qwen","api_key":"sk-enroll-secret","base_url":"https://coding.dashscope.aliyuncs.com/v1","product":"coding-plan"}`)
+	parsed, err := p.ParseAuth(context.Background(), pluginapi.AuthParseRequest{Provider: ProviderID, RawJSON: valid})
+	if err != nil || !parsed.Handled || string(parsed.Auth.StorageJSON) != string(valid) {
+		t.Fatalf("consistent product rejected: %#v, err=%v", parsed, err)
+	}
+}
+
+func TestAuthProviderMalformedRecognizedInput(t *testing.T) {
 	p := authProvider{}
 	parsed, err := p.ParseAuth(context.Background(), pluginapi.AuthParseRequest{
 		Provider: ProviderID,

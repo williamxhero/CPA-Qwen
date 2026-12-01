@@ -8,6 +8,7 @@ package plugin
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"time"
 
 	"cpa-credential-qwen/internal/catalog"
@@ -84,7 +85,13 @@ func (m *Manager) selectedCatalog(ctx context.Context, sel selection, endpoint, 
 		if usable {
 			mgr = entry.mgr
 		}
+		// A failed attempt that never published a snapshot is unavailable, not
+		// an honest empty catalog: acknowledging it would clear publication.
+		unavailable := entry != nil && !entry.failedAt.IsZero() && entry.fetched.IsZero()
 		m.selMu.Unlock()
+		if unavailable {
+			return mgr, fmt.Errorf("selected auth catalog unavailable")
+		}
 		return mgr, nil
 	}
 	if mode == selectedCatalogEnsure && usable && (fresh || !backoff) {

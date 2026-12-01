@@ -26,6 +26,10 @@ type authModelExtensions struct {
 	HostCallbackID string `json:"host_callback_id"`
 	// Refresh marks an explicit host-driven refresh (never a passive GET).
 	Refresh bool `json:"refresh"`
+	// Ensure asks for a complete catalog on ordinary Core discovery, where a
+	// passive read would answer from memory only. It is optional: an older
+	// host that sends neither field keeps the passive, network-free read.
+	Ensure bool `json:"ensure"`
 }
 
 func decodeAuthModelExtensions(request []byte) authModelExtensions {
@@ -83,22 +87,40 @@ func credentialFields(attributes map[string]string, storage []byte) (key, base s
 	return key, base
 }
 
-// declaredProduct reads the plan family the record declares, preferring the
-// immutable attribute over host-managed metadata. An unknown value is an
-// error: it must surface as unavailable instead of being treated as unset.
-func declaredProduct(attributes map[string]string, metadata map[string]any) (config.Product, error) {
-	raw := strings.TrimSpace(attributes["product"])
-	if raw == "" {
-		if value, ok := metadata["product"]; ok {
-			if text, ok := value.(string); ok {
-				raw = strings.TrimSpace(text)
-			}
-		}
-	}
-	if raw == "" {
+// persistedProduct reads the plan family the credential's own persisted JSON
+// declares. Host attributes and metadata are mutable host-shaped inputs, so
+// they can never declare a family the record itself does not.
+func persistedProduct(storage []byte) (config.Product, error) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(storage, &fields) != nil {
 		return config.ProductUnknown, nil
 	}
-	return config.ParseProduct(raw)
+	raw, ok := fields["product"]
+	if !ok {
+		return config.ProductUnknown, nil
+	}
+	// An absent, null or empty declaration means unset, not invalid; any other
+	// undecodable value is malformed and must surface as unavailable.
+	var declared string
+	if json.Unmarshal(raw, &declared) != nil {
+		return config.ProductUnknown, fmt.Errorf("persisted product is not a string")
+	}
+	return config.ParseProduct(declared)
+}
+
+// declaredProduct resolves the record's declared product and rejects a
+// declaration that contradicts its own endpoint. Enrollment and discovery
+// share it, so a record cannot enroll and then fail discovery for the same
+// declaration.
+func declaredProduct(storage []byte, baseURL string) (config.Product, error) {
+	product, err := persistedProduct(storage)
+	if err != nil {
+		return config.ProductUnknown, err
+	}
+	if err := config.ValidateProductHost(product, baseURL); err != nil {
+		return config.ProductUnknown, err
+	}
+	return product, nil
 }
 
 // resolveSelection validates the selected record's own credential and
@@ -121,7 +143,7 @@ func resolveSelection(authID string, attributes map[string]string, metadata map[
 	if config.ValidateCredentialBaseURL(base) != nil || strings.Contains(base, key) {
 		return selection{}, fmt.Errorf("selected auth has invalid endpoint")
 	}
-	product, err := declaredProduct(attributes, metadata)
+	product, err := declaredProduct(storage, base)
 	if err != nil {
 		return selection{}, fmt.Errorf("selected auth declares an unsupported product")
 	}
@@ -160,12 +182,16 @@ func hasSelectedCredential(req pluginapi.AuthModelRequest) bool {
 	return strings.TrimSpace(req.AuthID) != "" || len(req.StorageJSON) > 0 || len(req.Attributes) > 0
 }
 
-// selectedCatalogModeFor maps the additive refresh flag: Core sets it on
-// initial discovery and on an explicit refresh, never on a read, so a plain
-// read stays network-free.
-func selectedCatalogModeFor(refresh bool) selectedCatalogMode {
-	if refresh {
+// selectedCatalogModeFor maps the additive hints: an explicit refresh always
+// fetches; the cold-start ensure hint fetches only when the snapshot cannot
+// answer; a plain read stays network-free.
+func selectedCatalogModeFor(ext authModelExtensions) selectedCatalogMode {
+	switch {
+	case ext.Refresh:
 		return selectedCatalogRefresh
+	case ext.Ensure:
+		return selectedCatalogEnsure
+	default:
+		return selectedCatalogPassive
 	}
-	return selectedCatalogPassive
 }
