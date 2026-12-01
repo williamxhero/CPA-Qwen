@@ -61,24 +61,43 @@ func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []b
 	if req.AuthProvider != ProviderID {
 		return nil, classEnvelope(&errclass.Error{Class: errclass.ClassAuth, Message: "selected auth provider is not qwen"})
 	}
-	key, baseURL, err := resolveCredential(req.AuthAttributes, req.StorageJSON, cfg)
+	sel, err := resolveSelection(req.AuthID, req.AuthAttributes, req.AuthMetadata, req.StorageJSON, cfg)
 	if err != nil {
 		return nil, classEnvelope(&errclass.Error{Class: errclass.ClassAuth, Message: err.Error()})
 	}
-	cfg.BaseURL = baseURL
+	// Resolve the catalog address BEFORE replacing the base URL, so the
+	// operator-configured endpoint only ever applies to its own record.
+	endpoint, endpointErr := catalogEndpoint(sel, cfg)
+	cfg.BaseURL = sel.BaseURL
 	var rec catalog.ModelRecord
 	var found bool
-	if mgr != nil && req.Model != "" {
+	if endpointErr == nil && req.Model != "" {
+		if selected := m.peekSelectedCatalog(sel, endpoint); selected != nil {
+			rec, found = selected.Lookup(req.Model)
+		}
+	}
+	// Temporary compatibility: a legacy install that still configures
+	// plugin-level keys keeps resolving against the provider snapshot until
+	// the verified Core migration lands. A Core-owned install never does.
+	if !found && providerGlobalsAllowed(cfg) && mgr != nil && req.Model != "" {
 		rec, found = mgr.Lookup(req.Model)
+	}
+	// Eviction must not make a still-registered selection unroutable: rebuild
+	// that selection's own snapshot (bounded, same credential, same endpoint).
+	if !found && endpointErr == nil && req.Model != "" {
+		selected, _ := m.selectedCatalog(context.Background(), sel, endpoint, req.HostCallbackID, selectedCatalogEnsure, cfg)
+		if selected != nil {
+			rec, found = selected.Lookup(req.Model)
+		}
 	}
 	if !found {
 		return nil, classEnvelope(&errclass.Error{
 			Class:      errclass.ClassInvalidModel,
-			Message:    "model not in routable catalog",
+			Message:    "model not in the selected credential's catalog",
 			StatusCode: http.StatusNotFound,
 		})
 	}
-	return &resolvedExecution{cfg: cfg, rec: rec, key: key, tools: *shared.NewResponseTools()}, nil
+	return &resolvedExecution{cfg: cfg, rec: rec, key: sel.Key, tools: *shared.NewResponseTools()}, nil
 }
 
 // handleExecute implements executor.execute (non-stream). Stream-flagged

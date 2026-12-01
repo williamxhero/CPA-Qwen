@@ -1,0 +1,81 @@
+package config
+
+// Qwen serves two plan families from different hosts. A selected credential's
+// plan family decides its catalog address, so it must come from the record's
+// own declared product whenever possible — never from a key prefix, and never
+// from a guess about a custom host.
+
+import (
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+)
+
+// Product is the Qwen plan family a credential belongs to.
+type Product string
+
+const (
+	// ProductUnknown means the record declares no product. It is never a
+	// valid reason to move a credential to a different host.
+	ProductUnknown Product = ""
+	// ProductTokenPlan is the Token Plan (compatible-mode) family.
+	ProductTokenPlan Product = "token-plan"
+	// ProductCodingPlan is the Coding Plan family.
+	ProductCodingPlan Product = "coding-plan"
+)
+
+// tokenPlanHost matches official Token Plan endpoints in any region.
+var tokenPlanHost = regexp.MustCompile(`^token-plan(\.[a-z0-9-]+)*\.maas\.aliyuncs\.com$`)
+
+// ParseProduct maps a declared product value. "" is unset, not invalid: it
+// means the record carries no product. Any other unknown value is an error so
+// callers report unavailability instead of treating it as unset.
+func ParseProduct(raw string) (Product, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return ProductUnknown, nil
+	case string(ProductTokenPlan):
+		return ProductTokenPlan, nil
+	case string(ProductCodingPlan):
+		return ProductCodingPlan, nil
+	default:
+		return ProductUnknown, fmt.Errorf("unsupported product")
+	}
+}
+
+// codingPlanHost reports whether baseURL already points at the Coding Plan
+// service.
+func codingPlanHost(baseURL string) bool {
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(parsed.Hostname()) {
+	case "coding.dashscope.aliyuncs.com", "coding-intl.dashscope.aliyuncs.com":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsCodingPlanHost reports whether the endpoint is an official Coding Plan
+// service, so its catalog lives under the same host.
+func IsCodingPlanHost(baseURL string) bool { return codingPlanHost(baseURL) }
+
+// InferProduct returns the plan family of an OFFICIAL Qwen endpoint and
+// ProductUnknown for every other host. Guessing a product for a custom host
+// could send a credential to a host it was not selected for.
+func InferProduct(baseURL string) Product {
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return ProductUnknown
+	}
+	if codingPlanHost(baseURL) {
+		return ProductCodingPlan
+	}
+	if tokenPlanHost.MatchString(strings.ToLower(parsed.Hostname())) {
+		return ProductTokenPlan
+	}
+	return ProductUnknown
+}
