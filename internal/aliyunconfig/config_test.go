@@ -1,5 +1,7 @@
 package aliyunconfig
 
+// fork-requirement: QWEN-04
+
 import (
 	"os"
 	"path/filepath"

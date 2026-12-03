@@ -1,30 +1,69 @@
 package plugin
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
-
-	"cpa-credential-qwen/internal/config"
 )
+
+// fork-requirement: QWEN-06
+// fork-requirement: QWEN-08
 
 func TestMonthlyBLQuotaReadsTheSingleStoredWindow(t *testing.T) {
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "qwen-quota.json")
-	observed := time.Now().Add(-time.Minute).Format(time.RFC3339Nano)
-	reset := time.Now().Add(24 * time.Hour).Format(time.RFC3339Nano)
-	body := `{"source":"bl","observedAt":"` + observed + `","windows":[{"window":"1month","usedPercent":89.15,"resetTime":"` + reset + `"}]}`
-	if err := os.WriteFile(cache, []byte(body), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := config.Config{CommandArgs: []string{"--cache-only", "--cache-file", cache, "--max-age", "45m"}}
-	got, ok := monthlyBLQuota(cfg)
-	if !ok || len(got.Groups) != 1 || len(got.Groups[0].Buckets) != 1 || got.Groups[0].Buckets[0].Window != "billing_month" {
-		t.Fatalf("monthly reading was not returned: %+v ok=%v", got, ok)
-	}
-	cfg.CommandArgs = []string{"--cache-file", cache, "--max-age", "45m"}
-	if _, ok := monthlyBLQuota(cfg); ok {
-		t.Fatal("a cache without cache-only was accepted")
+	now := time.Now().UTC()
+	observed := now.Add(-time.Minute).Format(time.RFC3339Nano)
+	reset := now.Add(24 * time.Hour).Format(time.RFC3339Nano)
+	window := fmt.Sprintf(`{"window":"1month","usedPercent":25,"resetTime":%q}`, reset)
+	body := fmt.Sprintf(`{"source":"bl","observedAt":%q,"windows":[%s]}`, observed, window)
+	for _, tc := range []struct {
+		name, body string
+		options    []string
+		want       bool
+	}{
+		{"space-separated", body, []string{"--cache-only", "--max-age", "45m"}, true},
+		{"equals-separated", body, []string{"--cache-only=true", "--max-age=45m"}, true},
+		{"cache-only-absent", body, []string{"--max-age=45m"}, false},
+		{"cache-only-false", body, []string{"--cache-only=false", "--max-age=45m"}, false},
+		{"missing-max-age", body, []string{"--cache-only"}, false},
+		{"excess-max-age", body, []string{"--cache-only", "--max-age=46m"}, false},
+		{"two-windows", strings.Replace(body, window, window+","+window, 1), nil, false},
+		{"wrong-window", strings.Replace(body, "1month", "5h", 1), nil, false},
+		{"invalid-percentage", strings.Replace(body, `"usedPercent":25`, `"usedPercent":101`, 1), nil, false},
+		{"wrong-source", strings.Replace(body, `"bl"`, `"bsk"`, 1), nil, false},
+		{"future-observation", strings.Replace(body, observed, reset, 1), nil, false},
+		{"expired-observation", strings.Replace(body, observed, now.Add(-time.Hour).Format(time.RFC3339Nano), 1), nil, false},
+		{"past-reset", strings.Replace(body, reset, observed, 1), nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(cache, []byte(tc.body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			options := tc.options
+			if options == nil {
+				options = []string{"--cache-only", "--max-age=45m"}
+			}
+			m := commandManager(t, "coding")
+			m.cfg.Command = filepath.Join(dir, "no-network-helper")
+			m.cfg.CommandArgs = append([]string{"--source=coding-plan", "--protocol=qwen-coding-plan-v1", "--cache-file=" + cache}, options...)
+			got, err := m.FetchQuota(context.Background(), quotaRequest())
+			if !tc.want {
+				if err == nil || len(got.Groups) != 0 {
+					t.Fatalf("invalid local cache became quota: %+v, %v", got, err)
+				}
+				return
+			}
+			if err != nil || len(got.Groups) != 1 || len(got.Groups[0].Buckets) != 1 {
+				t.Fatalf("wanted exactly one quota bucket: %+v, %v", got, err)
+			}
+			if bucket := got.Groups[0].Buckets[0]; bucket.Window != "billing_month" || bucket.RemainingFraction != 0.75 || bucket.ResetTime != reset {
+				t.Fatalf("wanted the stored monthly reading, got %+v", bucket)
+			}
+		})
 	}
 }

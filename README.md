@@ -32,7 +32,9 @@ python -B scripts/check-go.py --core-source '..\CPA-Core-ex'
 python -B scripts/check-go.py --core-source '..\CPA-Core-ex' --mode vet
 ```
 
-仓库中的 `internal/bailianquota` 包含 CLI 生命周期、取消和清理测试，不需要真实账户或额度请求。
+仓库中的 `internal/bailianquota` 包含 CLI 生命周期、取消和清理测试，不需要真实账户或额度请求。Go 测试还需 `node`（用于离线执行额度页 JavaScript，不安装依赖）。使用 [Coding Plan 验证记录](docs/coding-plan-quota.md#evidence-and-finite-outstanding-work)所引用的兼容 Core SDK 快照；仅靠公开 v8.0.0 SDK 不能验证本仓。
+
+自有契约、测试节点及环境限制见 [需求注册表](docs/fork/REQUIREMENTS.md)和其[权威 JSON](docs/fork/requirements.json)。独立脚本级离线测试用 `python -B -m unittest discover -s scripts -v`；Windows 刷新测试须按 QWEN-11/16 运行每个 `-Case`。默认不执行 `live` 门禁、实机登录或部署。
 
 ## 构建
 

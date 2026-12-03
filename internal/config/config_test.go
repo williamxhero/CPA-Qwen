@@ -1,5 +1,7 @@
 package config
 
+// fork-requirement: QWEN-13
+
 import (
 	"strings"
 	"testing"

@@ -1,5 +1,8 @@
 package plugin
 
+// fork-requirement: QWEN-09
+// fork-requirement: QWEN-15
+
 import (
 	"context"
 	"crypto/sha256"
@@ -30,6 +33,12 @@ func TestManagementRegisterReferenceEnvelope(t *testing.T) {
 	decodeResult(t, raw, &result)
 	if len(result.Resources) != 1 || result.Resources[0].Path != "/logo.svg" || result.Resources[0].Menu != "" {
 		t.Fatalf("wrong resource envelope: %s", raw)
+	}
+	logo, err := m.HandleManagement(context.Background(), pluginapi.ManagementRequest{
+		Method: http.MethodGet, Path: "/v0/resource/plugins/cpa-credential-qwen/logo.svg",
+	})
+	if err != nil || logo.StatusCode != http.StatusOK || logo.Headers.Get("Content-Type") != "image/svg+xml" || !strings.Contains(string(logo.Body), "<svg") {
+		t.Fatalf("logo resource: HTTP %d, headers %v, error %v", logo.StatusCode, logo.Headers, err)
 	}
 	found := false
 	for _, route := range result.Routes {

@@ -1,5 +1,7 @@
 package bailianquota
 
+// fork-requirement: QWEN-11
+
 import (
 	"bytes"
 	"context"

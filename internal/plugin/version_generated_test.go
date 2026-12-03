@@ -1,32 +1,37 @@
 package plugin
 
 import (
-	"strconv"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 )
 
-// The repository ships its own semantic version. Forgetting to re-run
-// ops/update-versions.ps1 after a change must fail here instead of leaking a
-// stale or hand-edited identity.
-func TestGeneratedVersionShape(t *testing.T) {
-	if !isSemverTriple(generatedVersion) {
-		t.Fatalf("generatedVersion = %q, want major.minor.patch", generatedVersion)
-	}
-}
+// fork-requirement: QWEN-17
 
-func isSemverTriple(value string) bool {
-	segments := strings.Split(value, ".")
-	if len(segments) != 3 {
-		return false
+func TestVersionFilesAgree(t *testing.T) {
+	body, err := os.ReadFile("../../VERSION")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, segment := range segments {
-		if segment == "" || strings.HasPrefix(segment, "-") || (len(segment) > 1 && segment[0] == '0') {
-			return false
-		}
-		if _, err := strconv.Atoi(segment); err != nil {
-			return false
-		}
+	want := strings.TrimSpace(string(body))
+	if !regexp.MustCompile(`\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z`).MatchString(want) {
+		t.Fatalf("VERSION = %q, want standalone major.minor.patch", want)
 	}
-	return true
+	if generatedVersion != want {
+		t.Fatalf("compiled version = %q, VERSION = %q; run the hub ops/update-versions.ps1", generatedVersion, want)
+	}
+	m := NewManager(nil)
+	t.Cleanup(func() { _, _ = m.HandleCall(pluginabi.MethodPluginShutdown, nil) })
+	raw, err := m.HandleCall(pluginabi.MethodPluginRegister, lifecycleBody(providerYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result registrationResult
+	decodeResult(t, raw, &result)
+	if result.Metadata.Version != want {
+		t.Fatalf("registration version = %q, VERSION = %q", result.Metadata.Version, want)
+	}
 }

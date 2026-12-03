@@ -1,5 +1,8 @@
 package plugin
 
+// fork-requirement: QWEN-06
+// fork-requirement: QWEN-09
+
 import (
 	"context"
 	"encoding/json"
