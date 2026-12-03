@@ -1,7 +1,5 @@
 package plugin
 
-// fork-requirement: QWEN-14
-
 import (
 	"testing"
 

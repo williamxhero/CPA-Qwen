@@ -1,5 +1,7 @@
 package plugin
 
+// fork-requirement: QWEN-14
+
 import (
 	"context"
 	"encoding/json"
@@ -104,6 +106,35 @@ func TestAuthDispatchMethods(t *testing.T) {
 	decodeResult(t, raw, &refreshed)
 	if refreshed.Auth.ID != "id" || refreshed.Auth.Attributes["api_key"] != "sk-refresh-1" {
 		t.Fatalf("refresh dispatch = %#v", refreshed)
+	}
+}
+
+func TestAuthParseCredentialLabels(t *testing.T) {
+	for _, tc := range []struct {
+		name, alias, label, want string
+	}{
+		{"configured alias beats stored label", "Work", "Previous label", "Work"},
+		{"missing label", "", "", "dumm...-key"},
+		{"old placeholder", "", "Qwen 3", "dumm...-key"},
+		{"user-chosen label", "", "My subscription", "My subscription"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(nil)
+			m.cfg = providerConfig(t)
+			m.cfg.APIKeys[0].Name = tc.alias
+			raw, err := m.HandleCall(pluginabi.MethodAuthParse, mustJSON(pluginapi.AuthParseRequest{
+				Provider: "qwen",
+				RawJSON:  mustJSON(map[string]string{"type": "qwen", "api_key": "dummy-config-key", "label": tc.label}),
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var parsed pluginapi.AuthParseResponse
+			decodeResult(t, raw, &parsed)
+			if !parsed.Handled || parsed.Auth.Label != tc.want {
+				t.Fatalf("parsed label = %q (handled=%v), want %q", parsed.Auth.Label, parsed.Handled, tc.want)
+			}
+		})
 	}
 }
 

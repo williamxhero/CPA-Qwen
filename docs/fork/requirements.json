@@ -133,7 +133,7 @@
       "id": "QWEN-06",
       "title": "Restricted Coding Plan command arguments",
       "priority": "P0",
-      "contract": "The credential lane requires the explicit Coding Plan protocol and does not admit legacy browser/cookie modes. CLI and direct console cannot be mixed; direct console status cannot become native quota. A bounded cache-only read needs an explicitly enabled cache-only flag, a path and a positive max-age no greater than 45m.",
+      "contract": "The credential lane requires the explicit Coding Plan protocol and does not admit legacy browser/cookie modes. CLI and direct console cannot be mixed; direct console status cannot become native quota. A cache-only read needs an enabled cache-only flag, a cache path and a positive max-age. The legacy single-month cache reader caps max-age at 45m; the three-window Coding Plan helper defaults to 45m but does not impose that cap.",
       "surface": [
         "Qwen command-args, native quota fetch and legacy quota-usage"
       ],
@@ -147,7 +147,8 @@
         "./internal/plugin::TestCLIQuotaCacheOnlyOptionsStayUnbound",
         "./internal/plugin::TestMonthlyBLQuotaReadsTheSingleStoredWindow",
         "./internal/plugin::TestCodingQuotaLaneRejectsLegacyProductQuery",
-        "./internal/bailianquota::TestCodingPlanCLICacheRejectsUnsafeReadingsOffline"
+        "./internal/bailianquota::TestCodingPlanCLICacheRejectsUnsafeReadingsOffline",
+        "./internal/bailianquota::TestCodingPlanCLICacheRoundTripAndFailedRefresh"
       ],
       "forbid": [
         "case\\s+\"bl-path\"\\s*,\\s*\"browser\"\\s*,\\s*\"cookie\"",
@@ -160,7 +161,7 @@
           "51563bc"
         ],
         "command": "go test -modfile=<temporary Core SDK replacement> -mod=mod ./internal/plugin -count=1 -v -run TestCLIQuotaOptionsRejectWrongProductAndMixedTransportBeforeExecution|TestMonthlyBLQuotaReadsTheSingleStoredWindow",
-        "result": "Removing mixed-transport rejection executes the synthetic helper; removing the age ceiling accepts a 46m config. Both targeted variants exit 1; restored tests pass."
+        "result": "Removing mixed-transport rejection executes the synthetic helper; removing the legacy single-month age ceiling accepts a 46m config. Both targeted variants exit 1; restored tests pass."
       },
       "notes": "Qwen also has a separate direct-token CLI query status path (QWEN-05/09); this is not an allowlist claim for every arbitrary option accepted by the reviewed helper."
     },
@@ -347,7 +348,7 @@
       "id": "QWEN-14",
       "title": "Consistent credential persistence",
       "priority": "P2",
-      "contract": "Panel saves persist type, ID, label, key and base URL for runtime round-trip. Relative host auth paths resolve before duplicate checks, including concurrent duplicates; an alias wins, otherwise use a masked key, not an old placeholder label.",
+      "contract": "Panel saves persist type, ID, label, key and base URL for runtime round-trip. Duplicate checks handle imported credentials at relative host paths and concurrent saves. In legacy auth parsing, a configured alias wins; otherwise a user-chosen label is preserved and a missing or old placeholder label falls back to a masked key.",
       "surface": [
         "POST /v0/management/plugins/cpa-credential-qwen/credentials and auth parsing"
       ],
@@ -360,9 +361,9 @@
         "./internal/plugin::TestCredentialRouteHappyPathAndAuthRoundTrip",
         "./internal/plugin::TestCredentialRouteHostRejectionDoesNotPublishCredentialOrSecret",
         "./internal/plugin::TestCredentialRouteConcurrentDuplicate",
-        "./internal/plugin::TestCredentialRouteDuplicateOfConfiguredAndImportedKey",
+        "./internal/plugin::TestCredentialRouteImportedDuplicateAndSafeLabel",
         "./internal/plugin::TestCredentialRouteToleratesRelativeHostPaths",
-        "./internal/plugin::TestAccountLabelAliasBeatsMask"
+        "./internal/plugin::TestAuthParseCredentialLabels"
       ],
       "forbid": [],
       "guard": {},
