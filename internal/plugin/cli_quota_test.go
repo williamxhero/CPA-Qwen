@@ -131,7 +131,7 @@ func TestCLIQuotaExplicitOptionsReachManagementWithoutKeyAuthority(t *testing.T)
 
 func assertNativeCLIQuotaCandidate(t *testing.T, m *Manager) {
 	t.Helper()
-	result, err := m.FetchQuota(context.Background(), quotaRequest())
+	result, err := m.observeQuota(context.Background(), quotaRequest())
 	if err != nil || result.Subscription == nil || result.Subscription.Plan != "coding-plan" || len(result.Groups) != 1 || len(result.Summary) != 0 {
 		t.Fatalf("configured CLI query was not normalized: %#v %v", result, err)
 	}

@@ -22,11 +22,27 @@ const maxQuotaStdout = quotawire.MaxStdout
 const maxQuotaStderr = quotawire.MaxStderr
 const maxQuotaError = quotawire.MaxDiagnostic
 
+// quotaObservation is the pinned SDK quota response plus the observation
+// fields a newer host validates. v8.0.0's struct does not carry them, so they
+// stay beside it and keep the same JSON names.
+type quotaObservation struct {
+	pluginapi.QuotaFetchResponse
+	ObservedAtMS        int64  `json:"observedAtMs,omitempty"`
+	TimestampProvenance string `json:"timestampProvenance,omitempty"`
+	Protocol            string `json:"protocol,omitempty"`
+	AccountProvenance   string `json:"accountProvenance,omitempty"`
+}
+
 // FetchQuota queries Coding Plan only. CLI/cache results are candidate readings
 // for Core enrollment/receipt validation, not proof of selected-key ownership.
 // Raw-token queries remain unbound and return no policy quota.
 func (m *Manager) FetchQuota(ctx context.Context, req pluginapi.QuotaFetchRequest) (pluginapi.QuotaFetchResponse, error) {
-	empty := pluginapi.QuotaFetchResponse{}
+	observed, err := m.observeQuota(ctx, req)
+	return observed.QuotaFetchResponse, err
+}
+
+func (m *Manager) observeQuota(ctx context.Context, req pluginapi.QuotaFetchRequest) (quotaObservation, error) {
+	empty := quotaObservation{}
 	if req.Provider != ProviderID {
 		return empty, fmt.Errorf("unsupported quota provider")
 	}
@@ -94,31 +110,40 @@ func codingPlanCLIArgs(args []string) bool {
 	return seenSource && seenProtocol && seenCache && (seenCLI || cacheOnlyRequested && seenMaxAge) && !seenToken
 }
 
-func normalizeCodingPlanQuota(raw bailianquota.CodingPlanResult, displayName string) (pluginapi.QuotaFetchResponse, error) {
+func normalizeCodingPlanQuota(raw bailianquota.CodingPlanResult, displayName string) (quotaObservation, error) {
 	if raw.QueryStatus != "success" || raw.AuthorityStatus != "needs_configuration" || len(raw.Windows) != 3 {
-		return pluginapi.QuotaFetchResponse{}, fmt.Errorf("quota command returned an invalid Coding Plan result")
+		return quotaObservation{}, fmt.Errorf("quota command returned an invalid Coding Plan result")
 	}
 	if strings.TrimSpace(displayName) == "" {
 		displayName = config.DefaultDisplayName
 	}
 	observed, err := time.Parse(time.RFC3339Nano, raw.ObservedAt)
 	if err != nil {
-		return pluginapi.QuotaFetchResponse{}, fmt.Errorf("quota command returned an invalid Coding Plan observation time")
+		return quotaObservation{}, fmt.Errorf("quota command returned an invalid Coding Plan observation time")
 	}
 	buckets := make([]pluginapi.QuotaBucket, 0, len(raw.Windows))
 	for _, window := range raw.Windows {
 		used, total, ok := decimalPair(window.Used, window.Total)
 		if !ok || total.Sign() == 0 || used.Cmp(total) > 0 || strings.TrimSpace(window.ResetTime) == "" {
-			return pluginapi.QuotaFetchResponse{}, fmt.Errorf("quota command returned an invalid Coding Plan window")
+			return quotaObservation{}, fmt.Errorf("quota command returned an invalid Coding Plan window")
 		}
 		if _, err := time.Parse(time.RFC3339Nano, window.ResetTime); err != nil {
-			return pluginapi.QuotaFetchResponse{}, fmt.Errorf("quota command returned an invalid Coding Plan reset time")
+			return quotaObservation{}, fmt.Errorf("quota command returned an invalid Coding Plan reset time")
 		}
 		remainingBig := new(big.Rat).SetFrac(new(big.Int).Sub(new(big.Int).Set(total), used), total)
 		remaining, _ := new(big.Float).SetPrec(256).SetRat(remainingBig).Float64()
 		buckets = append(buckets, pluginapi.QuotaBucket{Window: window.Window, RemainingFraction: remaining, ResetTime: window.ResetTime})
 	}
-	return pluginapi.QuotaFetchResponse{Subscription: &pluginapi.QuotaSubscription{Plan: "coding-plan"}, Groups: []pluginapi.QuotaGroup{{DisplayName: displayName, Buckets: buckets}}, ObservedAtMS: observed.UnixMilli(), TimestampProvenance: "local_cli_acquisition_time", Protocol: bailianquota.CodingPlanProtocol, AccountProvenance: "configured_cli_profile"}, nil
+	return quotaObservation{
+		QuotaFetchResponse: pluginapi.QuotaFetchResponse{
+			Subscription: &pluginapi.QuotaSubscription{Plan: "coding-plan"},
+			Groups:       []pluginapi.QuotaGroup{{DisplayName: displayName, Buckets: buckets}},
+		},
+		ObservedAtMS:        observed.UnixMilli(),
+		TimestampProvenance: "local_cli_acquisition_time",
+		Protocol:            bailianquota.CodingPlanProtocol,
+		AccountProvenance:   "configured_cli_profile",
+	}, nil
 }
 
 func decimalPair(used, total string) (*big.Int, *big.Int, bool) {
@@ -214,19 +239,19 @@ func fetchCommandQuota(ctx context.Context, cfg config.Config, key string) (bail
 // Non-JSON diagnostics are returned only through the redaction/bounding edge.
 // monthlyBLQuota reads the one monthly window the cache writer actually stores.
 // It does not add 5-hour or weekly windows.
-func monthlyBLQuota(cfg config.Config) (pluginapi.QuotaFetchResponse, bool) {
+func monthlyBLQuota(cfg config.Config) (quotaObservation, bool) {
 	cacheFile, maxAge, ok := cacheOnlyReading(cfg.CommandArgs)
 	if !ok {
-		return pluginapi.QuotaFetchResponse{}, false
+		return quotaObservation{}, false
 	}
 	file, err := os.Open(cacheFile)
 	if err != nil {
-		return pluginapi.QuotaFetchResponse{}, false
+		return quotaObservation{}, false
 	}
 	body, readErr := io.ReadAll(io.LimitReader(file, 1<<20+1))
 	file.Close()
 	if readErr != nil || len(body) == 0 || len(body) > 1<<20 {
-		return pluginapi.QuotaFetchResponse{}, false
+		return quotaObservation{}, false
 	}
 	var saved struct {
 		Source     string `json:"source"`
@@ -238,23 +263,25 @@ func monthlyBLQuota(cfg config.Config) (pluginapi.QuotaFetchResponse, bool) {
 		} `json:"windows"`
 	}
 	if json.Unmarshal(body, &saved) != nil || saved.Source != "bl" || len(saved.Windows) != 1 {
-		return pluginapi.QuotaFetchResponse{}, false
+		return quotaObservation{}, false
 	}
 	window := saved.Windows[0]
 	if window.Window != "1month" || window.UsedPercent == nil || *window.UsedPercent < 0 || *window.UsedPercent > 100 {
-		return pluginapi.QuotaFetchResponse{}, false
+		return quotaObservation{}, false
 	}
 	observed, err := time.Parse(time.RFC3339Nano, saved.ObservedAt)
 	if err != nil || observed.After(time.Now()) || time.Since(observed) > maxAge {
-		return pluginapi.QuotaFetchResponse{}, false
+		return quotaObservation{}, false
 	}
 	reset, err := time.Parse(time.RFC3339Nano, window.ResetTime)
 	if err != nil || !reset.After(time.Now()) {
-		return pluginapi.QuotaFetchResponse{}, false
+		return quotaObservation{}, false
 	}
 	remaining := (100 - *window.UsedPercent) / 100
-	return pluginapi.QuotaFetchResponse{
-		Groups:              []pluginapi.QuotaGroup{{Buckets: []pluginapi.QuotaBucket{{Window: "billing_month", RemainingFraction: remaining, ResetTime: window.ResetTime}}}},
+	return quotaObservation{
+		QuotaFetchResponse: pluginapi.QuotaFetchResponse{
+			Groups: []pluginapi.QuotaGroup{{Buckets: []pluginapi.QuotaBucket{{Window: "billing_month", RemainingFraction: remaining, ResetTime: window.ResetTime}}}},
+		},
 		ObservedAtMS:        observed.UnixMilli(),
 		TimestampProvenance: "local_cli_acquisition_time",
 		Protocol:            bailianquota.CodingPlanProtocol,

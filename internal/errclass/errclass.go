@@ -109,6 +109,8 @@ func UpstreamFallback(msg string) *Error {
 // message. Re-redacting at the envelope edge is INTENTIONAL defense-in-depth:
 // constructors already redact (so non-envelope consumers — logs, executor
 // fail paths reading .Message directly) are safe, and Redact is idempotent.
+// RetryAfterSeconds stays on Error. The pinned SDK struct has no such field;
+// the executor publishes it beside this value as retry_after_seconds.
 func ToEnvelopeError(e *Error) pluginabi.Error {
 	status := e.StatusCode
 	if status == 0 {
@@ -118,11 +120,10 @@ func ToEnvelopeError(e *Error) pluginabi.Error {
 		}
 	}
 	return pluginabi.Error{
-		Code:              string(e.Class),
-		Message:           Redact(e.Message),
-		Retryable:         e.Retryable,
-		HTTPStatus:        status,
-		RetryAfterSeconds: e.RetryAfterSeconds,
+		Code:       string(e.Class),
+		Message:    Redact(e.Message),
+		Retryable:  e.Retryable,
+		HTTPStatus: status,
 	}
 }
 

@@ -9,7 +9,7 @@ package plugin
 import (
 	"context"
 	"encoding/json"
-	"math"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -172,11 +172,22 @@ func convertNonStream(route catalog.Route, sourceFormat string, status int, body
 }
 
 // classEnvelope renders a classified failure as the wire error envelope.
-// ToEnvelopeError redacts and propagates Retryable, HTTPStatus, and a
-// positive transient Retry-After.
+// ToEnvelopeError redacts and propagates Retryable and HTTPStatus. The
+// pinned SDK error has no retry field, so a positive transient Retry-After
+// is published beside the embedded error. Zero omits the field, which keeps
+// quota and every other hint-free envelope on its previous bytes.
 func classEnvelope(e *errclass.Error) []byte {
 	wire := errclass.ToEnvelopeError(e)
-	out, _ := json.Marshal(pluginabi.Envelope{OK: false, Error: &wire})
+	out, _ := json.Marshal(struct {
+		OK    bool `json:"ok"`
+		Error struct {
+			pluginabi.Error
+			RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
+		} `json:"error"`
+	}{Error: struct {
+		pluginabi.Error
+		RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
+	}{wire, e.RetryAfterSeconds}})
 	return out
 }
 
@@ -365,18 +376,51 @@ func transientHTTPStatus(status int) bool {
 	}
 }
 
-// positiveRetryAfterSeconds reads a positive delta-seconds Retry-After.
-// Zero, negative, and non-integer values are not a hint.
+// maxRetryAfterSeconds is the shared cap for a forwarded Retry-After.
+// Values above it clamp here instead of being discarded.
+const maxRetryAfterSeconds = 1<<31 - 1
+
+// positiveRetryAfterSeconds reads Retry-After with Header.Get only.
+// net/http canonicalizes the name, so a non-canonical map key is not a hint.
 func positiveRetryAfterSeconds(headers http.Header) int {
-	if len(headers) == 0 {
+	return retryAfterSeconds(headers.Get("Retry-After"), time.Now())
+}
+
+// retryAfterSeconds parses one Retry-After value at now.
+// A positive integer is that many seconds. An HTTP-date in the future is the
+// remaining whole seconds, rounded up. Zero, negative, past, and invalid
+// values are discarded. Anything above maxRetryAfterSeconds clamps to it.
+func retryAfterSeconds(raw string, now time.Time) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
 		return 0
 	}
-	seconds, err := strconv.ParseInt(strings.TrimSpace(headers.Get("Retry-After")), 10, 64)
-	if err != nil || seconds <= 0 {
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	if err == nil {
+		return clampRetryAfterSeconds(seconds)
+	}
+	if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(raw, "-") {
+		return maxRetryAfterSeconds
+	}
+	when, err := http.ParseTime(raw)
+	if err != nil || !when.After(now) {
 		return 0
 	}
-	if seconds > int64(math.MaxInt) {
-		return math.MaxInt
+	limit := now.Add(time.Duration(maxRetryAfterSeconds) * time.Second)
+	if !when.Before(limit) {
+		return maxRetryAfterSeconds
+	}
+	remaining := when.Sub(now)
+	whole := int((remaining + time.Second - 1) / time.Second)
+	return clampRetryAfterSeconds(int64(whole))
+}
+
+func clampRetryAfterSeconds(seconds int64) int {
+	if seconds <= 0 {
+		return 0
+	}
+	if seconds > maxRetryAfterSeconds {
+		return maxRetryAfterSeconds
 	}
 	return int(seconds)
 }
