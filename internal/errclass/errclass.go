@@ -31,6 +31,9 @@ type Error struct {
 	Message    string
 	StatusCode int
 	Retryable  bool
+	// RetryAfterSeconds is a positive upstream Retry-After delta for a
+	// transient HTTP failure. Zero means the upstream gave no such hint.
+	RetryAfterSeconds int
 }
 
 func (e *Error) Error() string {
@@ -115,10 +118,11 @@ func ToEnvelopeError(e *Error) pluginabi.Error {
 		}
 	}
 	return pluginabi.Error{
-		Code:       string(e.Class),
-		Message:    Redact(e.Message),
-		Retryable:  e.Retryable,
-		HTTPStatus: status,
+		Code:              string(e.Class),
+		Message:           Redact(e.Message),
+		Retryable:         e.Retryable,
+		HTTPStatus:        status,
+		RetryAfterSeconds: e.RetryAfterSeconds,
 	}
 }
 

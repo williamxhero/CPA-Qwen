@@ -9,7 +9,10 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -119,7 +122,7 @@ func (m *Manager) handleExecute(request []byte) ([]byte, error) {
 	}
 	debugTrace("executor received non-stream status=%d body_len=%d", resp.StatusCode, len(resp.Body))
 	if resp.StatusCode >= 400 {
-		return executionErrorEnvelope(shared.UpstreamStatusError(resp.StatusCode, resp.Body), res), nil
+		return executionErrorEnvelope(withTransientRetryAfter(shared.UpstreamStatusError(resp.StatusCode, resp.Body), resp.Headers), res), nil
 	}
 	// Parse/envelope guard only; true OOM prevention belongs to the host transport's byte cap.
 	if int64(len(resp.Body)) > res.cfg.MaxResponseBytes {
@@ -168,8 +171,9 @@ func convertNonStream(route catalog.Route, sourceFormat string, status int, body
 	return nil, errclass.Translation("unsupported route")
 }
 
-// classEnvelope renders a classified failure as the wire error envelope;
-// ToEnvelopeError redacts and propagates Retryable/HTTPStatus host-side.
+// classEnvelope renders a classified failure as the wire error envelope.
+// ToEnvelopeError redacts and propagates Retryable, HTTPStatus, and a
+// positive transient Retry-After.
 func classEnvelope(e *errclass.Error) []byte {
 	wire := errclass.ToEnvelopeError(e)
 	out, _ := json.Marshal(pluginabi.Envelope{OK: false, Error: &wire})
@@ -230,7 +234,7 @@ func (m *Manager) executeStream(req executorRequest) ([]byte, error) {
 	debugTrace("executor sending stream url_present=%t body_len=%d", url != "", len(upstreamBody))
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), inferenceCallbackContextKey{}, req.HostCallbackID), res.cfg.RequestTimeout)
 	defer cancel()
-	st, _, id, err := m.bridge.DoStream(ctx, pluginapi.HTTPRequest{
+	st, headers, id, err := m.bridge.DoStream(ctx, pluginapi.HTTPRequest{
 		Method:  http.MethodPost,
 		URL:     url,
 		Headers: upstreamAuthHeaders(res.key),
@@ -250,7 +254,7 @@ func (m *Manager) executeStream(req executorRequest) ([]byte, error) {
 			watchdog.Stop()
 			_ = m.bridge.StreamClose(id)
 		}
-		return executionErrorEnvelope(shared.UpstreamStatusError(st, body), res), nil
+		return executionErrorEnvelope(withTransientRetryAfter(shared.UpstreamStatusError(st, body), headers), res), nil
 	}
 
 	if st < 200 || st >= 300 || id == "" {
@@ -346,6 +350,47 @@ func (m *Manager) pumpStream(downID, upstreamID string, res *resolvedExecution, 
 			}
 		}
 	}
+}
+
+// transientHTTPStatus is the Core provider-transient set: 408, 500, 502,
+// 503, 504, and 520-526. 429 is never in this set.
+func transientHTTPStatus(status int) bool {
+	switch status {
+	case http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout,
+		520, 521, 522, 523, 524, 525, 526:
+		return true
+	default:
+		return false
+	}
+}
+
+// positiveRetryAfterSeconds reads a positive delta-seconds Retry-After.
+// Zero, negative, and non-integer values are not a hint.
+func positiveRetryAfterSeconds(headers http.Header) int {
+	if len(headers) == 0 {
+		return 0
+	}
+	seconds, err := strconv.ParseInt(strings.TrimSpace(headers.Get("Retry-After")), 10, 64)
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	if seconds > int64(math.MaxInt) {
+		return math.MaxInt
+	}
+	return int(seconds)
+}
+
+// withTransientRetryAfter attaches a positive Retry-After to a transient
+// HTTP failure. Other statuses, including quota 429, are left unchanged.
+func withTransientRetryAfter(e *errclass.Error, headers http.Header) *errclass.Error {
+	if e == nil || !transientHTTPStatus(e.StatusCode) {
+		return e
+	}
+	if seconds := positiveRetryAfterSeconds(headers); seconds > 0 {
+		e.RetryAfterSeconds = seconds
+	}
+	return e
 }
 
 // emitAll feeds converted events downstream in order. StreamEmit is
