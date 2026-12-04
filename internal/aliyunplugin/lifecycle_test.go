@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"cpa-credential-qwen/internal/aliyunplugin"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	"cpa-credential-qwen/internal/aliyunplugin"
 )
 
 func describe(t *testing.T, m *aliyunplugin.Manager) pluginapi.QuotaDescribeResponse {

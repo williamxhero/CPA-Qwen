@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	config "cpa-credential-qwen/internal/aliyunconfig"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	config "cpa-credential-qwen/internal/aliyunconfig"
 )
 
 func (m *Manager) FetchQuota(req pluginapi.QuotaFetchRequest) (*pluginapi.QuotaFetchResponse, error) {

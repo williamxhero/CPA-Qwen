@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"sync"
 
-	config "cpa-credential-qwen/internal/aliyunconfig"
-	"cpa-credential-qwen/internal/bss"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	config "cpa-credential-qwen/internal/aliyunconfig"
+	"cpa-credential-qwen/internal/bss"
 )
 
 const ID = "aliyun-bss-quota"

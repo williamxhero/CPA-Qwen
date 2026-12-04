@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cpa-credential-qwen/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	"cpa-credential-qwen/internal/config"
 )
 
 // The record is saved by the host, using the same storage schema as configured

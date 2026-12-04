@@ -158,7 +158,7 @@ func (m *Manager) HandleCall(method string, request []byte) (resp []byte, err er
 		if json.Unmarshal(request, &req) != nil {
 			return ErrEnvelope("invalid_request", "malformed quota request"), nil
 		}
-		result, err := m.observeQuota(context.Background(), req)
+		result, err := m.FetchQuota(context.Background(), req)
 		if err != nil {
 			return ErrEnvelope("quota_failure", err.Error()), nil
 		}

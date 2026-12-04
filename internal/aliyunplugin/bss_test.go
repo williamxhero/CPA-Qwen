@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"cpa-credential-qwen/internal/aliyunplugin"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	"cpa-credential-qwen/internal/aliyunplugin"
 )
 
 func mockManager(t *testing.T, handler http.HandlerFunc, extra string, bridge *aliyunplugin.HostBridge) *aliyunplugin.Manager {

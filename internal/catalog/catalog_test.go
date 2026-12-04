@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"cpa-credential-qwen/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	"cpa-credential-qwen/internal/config"
 )
 
 type hostFunc func(context.Context, pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error)

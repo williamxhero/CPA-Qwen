@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"cpa-credential-qwen/internal/catalog"
-	"cpa-credential-qwen/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	"cpa-credential-qwen/internal/catalog"
+	"cpa-credential-qwen/internal/config"
 )
 
 const providerYAML = "api-keys: [{value: dummy-config-key}]\ncommand: quota-stub\n"

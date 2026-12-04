@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"cpa-credential-qwen/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	"cpa-credential-qwen/internal/config"
 )
 
 func TestQuotaRejectsLegacyOrReplacedCredentialLocator(t *testing.T) {
