@@ -172,22 +172,11 @@ func convertNonStream(route catalog.Route, sourceFormat string, status int, body
 }
 
 // classEnvelope renders a classified failure as the wire error envelope.
-// ToEnvelopeError redacts and propagates Retryable and HTTPStatus. The
-// pinned SDK error has no retry field, so a positive transient Retry-After
-// is published beside the embedded error. Zero omits the field, which keeps
-// quota and every other hint-free envelope on its previous bytes.
+// ToEnvelopeError redacts and propagates Retryable, HTTPStatus, and a
+// positive transient Retry-After.
 func classEnvelope(e *errclass.Error) []byte {
 	wire := errclass.ToEnvelopeError(e)
-	out, _ := json.Marshal(struct {
-		OK    bool `json:"ok"`
-		Error struct {
-			pluginabi.Error
-			RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
-		} `json:"error"`
-	}{Error: struct {
-		pluginabi.Error
-		RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
-	}{wire, e.RetryAfterSeconds}})
+	out, _ := json.Marshal(pluginabi.Envelope{OK: false, Error: &wire})
 	return out
 }
 
