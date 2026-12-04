@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"cpa-credential-qwen/internal/aliyunplugin"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"gopkg.in/yaml.v3"
-	"cpa-credential-qwen/internal/aliyunplugin"
 )
 
 const selectedKey = "selected-credential-fixture-not-for-cli"

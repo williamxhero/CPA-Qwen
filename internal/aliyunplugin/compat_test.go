@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"cpa-credential-qwen/internal/aliyunplugin"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
-	"cpa-credential-qwen/internal/aliyunplugin"
 )
 
 func invoke(t *testing.T, m *aliyunplugin.Manager, method string, payload any) pluginabi.Envelope {
