@@ -1,5 +1,7 @@
 package plugin
 
+// fork-requirement: QWEN-14
+
 import (
 	"crypto/sha256"
 	"encoding/hex"

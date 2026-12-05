@@ -1,5 +1,7 @@
 package bss
 
+// fork-requirement: QWEN-02
+
 import (
 	"context"
 	"io"

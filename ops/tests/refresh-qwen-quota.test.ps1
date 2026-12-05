@@ -1,3 +1,5 @@
+# fork-requirement: QWEN-16
+# fork-requirement: QWEN-11
 param(
     [Parameter(Mandatory=$true)][string]$ArtifactDirectory,
     [ValidateSet('Success','UnrelatedError','SelfTest','BudgetMaximum','BudgetTooSmall','BudgetTooLarge')][string]$Case='Success'

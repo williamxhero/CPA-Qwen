@@ -1,5 +1,8 @@
 package bailianquota
 
+// fork-requirement: QWEN-05
+// fork-requirement: QWEN-06
+
 import (
 	"bytes"
 	"context"
@@ -139,6 +142,7 @@ func TestCodingPlanCLICacheRoundTripAndFailedRefresh(t *testing.T) {
 	t.Setenv("CODING_TEST_BL_EXIT", "3") // Any accidental cache-only CLI invocation fails.
 	for _, offlineArgs := range [][]string{
 		append(args, "--cache-only", "--max-age", "45m"),
+		append(args, "--cache-only", "--max-age", "46m"), // The legacy single-month cap does not apply here.
 		{"--protocol", CodingPlanProtocol, "--source", "coding-plan", "--cache-only", "--cache-file", cache},
 	} {
 		out.Reset()

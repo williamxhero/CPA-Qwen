@@ -1,5 +1,7 @@
 package bss_test
 
+// fork-requirement: QWEN-02
+
 import (
 	"context"
 	"encoding/binary"

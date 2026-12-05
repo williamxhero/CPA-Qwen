@@ -1,0 +1,565 @@
+{
+    "requirements":  [
+                         {
+                             "id":  "QWEN-01",
+                             "title":  "Quota-only Aliyun compatibility plugin",
+                             "priority":  "P1",
+                             "contract":  "aliyun-bss-quota supports command and BSS readings but advertises only quota capability; reset is unsupported and shutdown or a rejected reconfiguration cannot publish invalid state.",
+                             "surface":  [
+                                             "aliyun-bss-quota registration, describe, fetch and reset"
+                                         ],
+                             "files":  [
+                                           "cmd/aliyun-bss-quota-plugin/main.go",
+                                           "internal/aliyunplugin/plugin.go",
+                                           "internal/aliyunplugin/quota.go",
+                                           "internal/aliyunplugin/hostbridge.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/aliyunplugin::TestRegistrationKeepsQuotaOnlyRuntimeIdentity",
+                                           "./internal/aliyunplugin::TestQuotaResetUnsupported",
+                                           "./internal/aliyunplugin::TestReconfigureIsAtomicAndCanSwitchCommandAndBSS",
+                                           "./internal/aliyunplugin::TestShutdownDrainsInFlightAndRejectsFetchUntilSuccessfulRegistration",
+                                           "./internal/aliyunplugin::TestMetadataListsUniqueCompatibilityConfigurationFields"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Compatibility account quota is not Coding Plan or model inference."
+                         },
+                         {
+                             "id":  "QWEN-02",
+                             "title":  "BSS data and network boundaries",
+                             "priority":  "P1",
+                             "contract":  "Signed balance is mandatory; bill and resource packages are independently optional, and incomplete pages are not totals. Production uses verified HTTPS and validates DNS before dialing public addresses, without environment proxy or redirects; cleartext is loopback-fixture-only.",
+                             "surface":  [
+                                             "BSS balance, bill and resource-package RPC"
+                                         ],
+                             "files":  [
+                                           "internal/bss/client.go",
+                                           "internal/bss/network.go",
+                                           "internal/bss/parsers.go",
+                                           "internal/bss/signing.go",
+                                           "internal/aliyunplugin/quota.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/aliyunplugin::TestBalanceErrorPropagates",
+                                           "./internal/aliyunplugin::TestOptionalFailuresPreserveBalance",
+                                           "./internal/bss::TestCollectionsRejectIncompletePaginationMetadata",
+                                           "./internal/bss::TestClientRejectsPrivateDNSBeforeConnecting",
+                                           "./internal/bss::TestClientEnvironmentProxyCannotBypassPrivateDNSGuard",
+                                           "./internal/bss::TestHTTPMockAllowanceNeverAuthorizesPrivateNetworks",
+                                           "./internal/bss::TestClientRejectsUntrustedTLSCertificate",
+                                           "./internal/bss::TestClientEveryRedirectStatusStopsSignedRequests",
+                                           "./internal/bss::TestClientErrorsRedactCredentialsWithAlternateEncodings"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Synthetic transport and loopback only; real account data and currencies are not verified."
+                         },
+                         {
+                             "id":  "QWEN-03",
+                             "title":  "Honest compatibility command readings",
+                             "priority":  "P1",
+                             "contract":  "The command has a positive deadline and bounded output with redacted diagnostics. Error JSON fails even with exit zero; null or missing data is omitted, actual zeros survive; invalid percentages, times or empty readings fail.",
+                             "surface":  [
+                                             "aliyun-bss-quota command fetch"
+                                         ],
+                             "files":  [
+                                           "internal/quotawire/command.go",
+                                           "internal/quotawire/decode.go",
+                                           "internal/aliyunplugin/command.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/aliyunplugin::TestCommandAmountOnlyWindowsOnlyAndNullOmission",
+                                           "./internal/aliyunplugin::TestCommandRejectsInvalidReadingsAndTimes",
+                                           "./internal/aliyunplugin::TestCommandErrorsAreBoundedAndSanitizedIncludingZeroExit",
+                                           "./internal/aliyunplugin::TestCommandOutputLimitsTimeoutAndStartFailures"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  ""
+                         },
+                         {
+                             "id":  "QWEN-04",
+                             "title":  "AK precedence and timeout",
+                             "priority":  "P2",
+                             "contract":  "Literal AKs take precedence over an explicit AK file, then the documented environment pairs. A bad explicit file fails closed and request timeout is clamped to 1–120 seconds.",
+                             "surface":  [
+                                             "aliyun-bss-quota BSS configuration"
+                                         ],
+                             "files":  [
+                                           "internal/aliyunconfig/config.go",
+                                           "internal/aliyunplugin/plugin.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/aliyunconfig::TestLiteralWinsFileAndEnvironment",
+                                           "./internal/aliyunconfig::TestFileWinsEnvironmentReferences",
+                                           "./internal/aliyunconfig::TestEnvironmentFallbackOrder",
+                                           "./internal/aliyunconfig::TestUnreadableAKFile",
+                                           "./internal/aliyunconfig::TestMalformedAKFileRedacted",
+                                           "./internal/aliyunconfig::TestTimeoutClamping"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  ""
+                         },
+                         {
+                             "id":  "QWEN-05",
+                             "title":  "Read-only Coding Plan windows",
+                             "priority":  "P1",
+                             "contract":  "Coding Plan returns exactly 5-hour, week and billing-month windows with exact decimal request counts, positive totals and millisecond resets. Bad gateway/business data fails closed. The direct console lane requires an explicit token file and supported region/site; expiry and redirects do not trigger login.",
+                             "surface":  [
+                                             "bailian-quota --source coding-plan --protocol qwen-coding-plan-v1"
+                                         ],
+                             "files":  [
+                                           "cmd/bailian-quota/main.go",
+                                           "internal/bailianquota/cli.go",
+                                           "internal/bailianquota/coding_plan.go",
+                                           "internal/bailianquota/coding_plan_bl.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/bailianquota::TestCodingPlanCLIReadOnlyThreeWindows",
+                                           "./internal/bailianquota::TestCodingPlanCLIRejectsNestedErrorsBeforeQuota",
+                                           "./internal/bailianquota::TestCodingPlanCLIRejectsIncompleteOrUnsafeReadings",
+                                           "./internal/bailianquota::TestCodingPlanCLIExactCountsAndMilliseconds",
+                                           "./internal/bailianquota::TestCodingPlanCLIInternationalAndExpiredTokenNoRefresh",
+                                           "./internal/bailianquota::TestCodingPlanCLILoginJSONIsNotTokenOrOwnership",
+                                           "./internal/bailianquota::TestCodingPlanCLIUsesOfficialBLThreeWindows"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Uses synthetic CLI/console responses; real authentication, remote accounts and live quota are off."
+                         },
+                         {
+                             "id":  "QWEN-06",
+                             "title":  "Restricted Coding Plan command arguments",
+                             "priority":  "P0",
+                             "contract":  "The credential lane requires the explicit Coding Plan protocol and does not admit legacy browser/cookie modes. CLI and direct console cannot be mixed; direct console status cannot become native quota. A cache-only read needs an enabled cache-only flag, a cache path and a positive max-age. The legacy single-month cache reader caps max-age at 45m; the three-window Coding Plan helper defaults to 45m but does not impose that cap.",
+                             "surface":  [
+                                             "Qwen command-args, native quota fetch and legacy quota-usage"
+                                         ],
+                             "files":  [
+                                           "internal/plugin/quota.go",
+                                           "internal/bailianquota/cli.go",
+                                           "internal/bailianquota/coding_plan_cache.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/plugin::TestCLIQuotaOptionsRejectWrongProductAndMixedTransportBeforeExecution",
+                                           "./internal/plugin::TestCLIQuotaCacheOnlyOptionsStayUnbound",
+                                           "./internal/plugin::TestMonthlyBLQuotaReadsTheSingleStoredWindow",
+                                           "./internal/plugin::TestCodingQuotaLaneRejectsLegacyProductQuery",
+                                           "./internal/bailianquota::TestCodingPlanCLICacheRejectsUnsafeReadingsOffline",
+                                           "./internal/bailianquota::TestCodingPlanCLICacheRoundTripAndFailedRefresh"
+                                       ],
+                             "forbid":  [
+                                            "case\\s+\"bl-path\"\\s*,\\s*\"browser\"\\s*,\\s*\"cookie\"",
+                                            "\\breturn\\s+seenSource\\s*\u0026\u0026\\s*seenProtocol\\s*\u0026\u0026\\s*seenCache\\s*\u0026\u0026\\s*\\(seenCLI\\s*\\|\\|\\s*seenCacheOnly\\s*\u0026\u0026\\s*seenMaxAge\\)"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "revert_commits":  [
+                                                                  "18ffbc2",
+                                                                  "51563bc"
+                                                              ],
+                                           "command":  "upstream-washout origin/main on protected files ; ./internal/plugin::TestCLIQuotaOptionsRejectWrongProductAndMixedTransportBeforeExecution \u0026\u0026 ./internal/plugin::TestCLIQuotaCacheOnlyOptionsStayUnbound \u0026\u0026 ./internal/plugin::TestMonthlyBLQuotaReadsTheSingleStoredWindow \u0026\u0026 ./internal/plugin::TestCodingQuotaLaneRejectsLegacyProductQuery \u0026\u0026 ./internal/bailianquota::TestCodingPlanCLICacheRejectsUnsafeReadingsOffline \u0026\u0026 ./internal/bailianquota::TestCodingPlanCLICacheRoundTripAndFailedRefresh",
+                                           "result":  "washout -\u003e red; restore worktree discarded",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "unable to revert 18ffbc2 on disposable worktree (history not separable); proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "Qwen also has a separate direct-token CLI query status path (QWEN-05/09); this is not an allowlist claim for every arbitrary option accepted by the reviewed helper."
+                         },
+                         {
+                             "id":  "QWEN-07",
+                             "title":  "Cache attempt invalidation",
+                             "priority":  "P2",
+                             "contract":  "A running receipt precedes the query; success publishes only after writing the cache. Query, cache, receipt and stdout failures cannot leave the previous success eligible as the latest attempt.",
+                             "surface":  [
+                                             "Coding Plan cache and attempt receipt"
+                                         ],
+                             "files":  [
+                                           "internal/bailianquota/coding_plan_attempt.go",
+                                           "internal/bailianquota/coding_plan_cache.go",
+                                           "internal/bailianquota/cli.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/bailianquota::TestCodingPlanAttemptSuccessPublishesRunningBeforeCLIAndMatchingCache",
+                                           "./internal/bailianquota::TestCodingPlanAttemptFailedRefreshInvalidatesRecentSuccessWithoutChangingCache",
+                                           "./internal/bailianquota::TestCodingPlanAttemptStartPublicationFailureNeverQueriesOrChangesPriorCache",
+                                           "./internal/bailianquota::TestCodingPlanAttemptFinalPublicationFailureCannotEmitSuccess",
+                                           "./internal/bailianquota::TestCodingPlanAttemptCacheWriteFailurePublishesFailed",
+                                           "./internal/bailianquota::TestCodingPlanAttemptStdoutFailurePublishesFailed"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  ""
+                         },
+                         {
+                             "id":  "QWEN-08",
+                             "title":  "Single monthly window without padding",
+                             "priority":  "P1",
+                             "contract":  "A fresh cache-only BL reading with exactly one valid 1month window and future reset yields exactly one billing_month bucket, not fabricated 5-hour or weekly buckets.",
+                             "surface":  [
+                                             "Native quota fetch via legacy monthly cache"
+                                         ],
+                             "files":  [
+                                           "internal/plugin/quota.go",
+                                           "internal/bailianquota/cli.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/plugin::TestMonthlyBLQuotaReadsTheSingleStoredWindow",
+                                           "./internal/bailianquota::TestCLICacheOnlyFailuresAreHonestAndOffline"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  ""
+                         },
+                         {
+                             "id":  "QWEN-09",
+                             "title":  "CLI observations do not confer authority",
+                             "priority":  "P0",
+                             "contract":  "Only the strictly decoded success protocol can supply a native candidate; unexpected fields or authority, misordered/incomplete windows, and stale selected-key locators cannot grant authority. Legacy bulk and single-key cards never attach account-scoped readings to credentials.",
+                             "surface":  [
+                                             "Native quota fetch, helper output, legacy quota-usage"
+                                         ],
+                             "files":  [
+                                           "internal/bailianquota/coding_plan.go",
+                                           "internal/plugin/quota.go",
+                                           "internal/plugin/auth.go",
+                                           "internal/plugin/management.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/plugin::TestCodingQuotaLaneRejectsForgedAuthorityAndLegacyContract",
+                                           "./internal/plugin::TestCodingQuotaQuerySuccessIsNotSelectedKeyAuthority",
+                                           "./internal/plugin::TestQuotaRejectsLegacyOrReplacedCredentialLocator",
+                                           "./internal/plugin::TestManagementLegacyQuotaBulkAndSingleNeverAttributeCLIReading"
+                                       ],
+                             "forbid":  [
+                                            "cards\\[i\\]\\.AuthorityStatus\\s*=\\s*(?:normalized\\.AccountProvenance|\"configured_cli_profile\")"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "revert_commits":  [
+                                                                  "2204ca5"
+                                                              ],
+                                           "command":  "upstream-washout origin/main on protected files ; ./internal/plugin::TestCodingQuotaLaneRejectsForgedAuthorityAndLegacyContract \u0026\u0026 ./internal/plugin::TestCodingQuotaQuerySuccessIsNotSelectedKeyAuthority \u0026\u0026 ./internal/plugin::TestQuotaRejectsLegacyOrReplacedCredentialLocator \u0026\u0026 ./internal/plugin::TestManagementLegacyQuotaBulkAndSingleNeverAttributeCLIReading",
+                                           "result":  "washout -\u003e red; restore worktree discarded",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "unable to revert 2204ca5 on disposable worktree (history not separable); proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "Native observations tagged configured_cli_profile are candidates, not enrollment or account-ownership evidence."
+                         },
+                         {
+                             "id":  "QWEN-10",
+                             "title":  "Host-owned resource generation enrollment",
+                             "priority":  "P0",
+                             "contract":  "Qwen advertises an explicit quota-resource-bindings array with resource-id, identity-version, credential-version, config-version and membership-version. Qwen cannot self-enroll a CLI result using either complete, ID-only or legacy input; Core owns acceptance of the current generation.",
+                             "surface":  [
+                                             "Plugin registration, native quota candidate and legacy quota-usage"
+                                         ],
+                             "files":  [
+                                           "internal/plugin/plugin.go",
+                                           "internal/plugin/quota.go",
+                                           "internal/plugin/management.go",
+                                           "docs/coding-plan-quota.md"
+                                       ],
+                             "tests":  [
+                                           "./internal/plugin::TestRegistrationKeepsQuotaGenerationHostOwned"
+                                       ],
+                             "forbid":  [
+                                            "\\bName:\\s*\"quota-resource-ids\"\\s*,\\s*Type:\\s*pluginapi\\.ConfigFieldTypeArray"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "revert_commits":  [
+                                                                  "9bbbb37",
+                                                                  "2204ca5"
+                                                              ],
+                                           "command":  "upstream-washout origin/main on protected files ; ./internal/plugin::TestRegistrationKeepsQuotaGenerationHostOwned",
+                                           "result":  "washout -\u003e red; restore worktree discarded",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "unable to revert 9bbbb37 on disposable worktree (history not separable); proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "Cross-repo UNVERIFIED here: Core internal/api/handlers/management/credential_quota.go owns required generation equality, source revision, cache/receipt matching, and freshness. Qwen registers metadata and exports unbound observations, not a generation validator."
+                         },
+                         {
+                             "id":  "QWEN-11",
+                             "title":  "Recoverable BL login expiry",
+                             "priority":  "P1",
+                             "contract":  "BL login expiry is classified as not_logged_in, not malformed quota. The Windows wrapper prompts once per continuous failure period, unrelated errors leave suppression unchanged, and a successful refresh clears suppression without filling credentials.",
+                             "surface":  [
+                                             "bailian-quota diagnostics and Windows refresh notification"
+                                         ],
+                             "files":  [
+                                           "internal/bailianquota/parse.go",
+                                           "internal/bailianquota/bl.go",
+                                           "ops/refresh-qwen-quota.ps1"
+                                       ],
+                             "tests":  [
+                                           "./internal/bailianquota::TestQ8CLIExpiredConsoleSessionPreservesLoginClassification",
+                                           "ops/tests/refresh-qwen-quota.test.ps1::case:SelfTest",
+                                           "ops/tests/refresh-qwen-quota.test.ps1::case:UnrelatedError",
+                                           "ops/tests/refresh-qwen-quota.test.ps1::case:Success"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Run Windows PowerShell 5.1 -NoProfile -NonInteractive, one fresh -ArtifactDirectory per -Case. Require PASS and RESULT.json.passed; no live login/browser."
+                         },
+                         {
+                             "id":  "QWEN-12",
+                             "title":  "Windows CLI process-tree lifetime",
+                             "priority":  "P1",
+                             "contract":  "Cancellation or timeout reaps only the invocation-owned .cmd shim and its descendants; an unrelated process survives and a canceled call does not start a shim.",
+                             "surface":  [
+                                             "bailian-quota Windows BL subprocess"
+                                         ],
+                             "files":  [
+                                           "internal/bailianquota/bl.go",
+                                           "internal/bailianquota/bl_windows.go",
+                                           "internal/bailianquota/bl_job_windows.go",
+                                           "internal/bailianquota/bl_other.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/bailianquota::TestBLWindowsRunCLIDeadlineReapsShimTreeOnly",
+                                           "./internal/bailianquota::TestBLWindowsRunCLIParentCancellationReapsShimTreeOnly",
+                                           "./internal/bailianquota::TestBLWindowsRunCLICanceledBeforeStartDoesNotLaunch"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Windows-only Go nodes: execute on Windows or report not collected; independent loopback helper, not installed BL."
+                         },
+                         {
+                             "id":  "QWEN-13",
+                             "title":  "Complete upstream model catalog",
+                             "priority":  "P1",
+                             "contract":  "Publish complete upstream model IDs without inventing a catalog or default prefix; outages honor stale-while-unavailable. A Coding Plan key on a non-Coding Plan base URL uses the Coding Plan models endpoint without changing inference routing.",
+                             "surface":  [
+                                             "Model discovery and catalog configuration"
+                                         ],
+                             "files":  [
+                                           "internal/catalog/catalog.go",
+                                           "internal/config/config.go",
+                                           "internal/plugin/plugin.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/catalog::TestCatalogDiscoveryAuthenticatedAndChatOnly",
+                                           "./internal/catalog::TestCatalogStalePolicyAndHonestFailures",
+                                           "./internal/config::TestConfigDefaultsAndEnvironmentExpansion",
+                                           "./internal/config::TestCodingPlanKeyDiscoversCodingPlanCatalog",
+                                           "./internal/config::TestCodingPlanHostKeepsItsOwnCatalog"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  ""
+                         },
+                         {
+                             "id":  "QWEN-14",
+                             "title":  "Consistent credential persistence",
+                             "priority":  "P2",
+                             "contract":  "Panel saves persist type, ID, label, key and base URL for runtime round-trip. Duplicate checks handle imported credentials at relative host paths and concurrent saves. In legacy auth parsing, a configured alias wins; otherwise a user-chosen label is preserved and a missing or old placeholder label falls back to a masked key.",
+                             "surface":  [
+                                             "POST /v0/management/plugins/cpa-credential-qwen/credentials and auth parsing"
+                                         ],
+                             "files":  [
+                                           "internal/plugin/credentials.go",
+                                           "internal/plugin/auth.go",
+                                           "internal/plugin/executor.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/plugin::TestCredentialRouteHappyPathAndAuthRoundTrip",
+                                           "./internal/plugin::TestCredentialRouteHostRejectionDoesNotPublishCredentialOrSecret",
+                                           "./internal/plugin::TestCredentialRouteConcurrentDuplicate",
+                                           "./internal/plugin::TestCredentialRouteImportedDuplicateAndSafeLabel",
+                                           "./internal/plugin::TestCredentialRouteToleratesRelativeHostPaths",
+                                           "./internal/plugin::TestAuthParseCredentialLabels"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  ""
+                         },
+                         {
+                             "id":  "QWEN-15",
+                             "title":  "Minimal quota-page resources and honest presentation",
+                             "priority":  "P0",
+                             "contract":  "The quota page and SVG logo remain served, with only the logo advertised and no menu entry. When a reading is provided, render plan/status and period, window names, bounded percentages and reset time. Make missing data explicit rather than zero and treat remote strings as literal text.",
+                             "surface":  [
+                                             "GET /v0/resource/plugins/cpa-credential-qwen/quota and /logo.svg",
+                                             "plugin management resource registration"
+                                         ],
+                             "files":  [
+                                           "resources/quota_page.html",
+                                           "resources/logo.svg",
+                                           "resources/embed.go",
+                                           "internal/plugin/management.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/plugin::TestManagementQuotaPageRendersOffline",
+                                           "./internal/plugin::TestManagementRegisterReferenceEnvelope"
+                                       ],
+                             "forbid":  [
+                                            "\\bPath:\\s*\"/quota\"\\s*,\\s*Menu:\\s*\"[^\"\\r\\n]+\"",
+                                            "\\belement\\.innerHTML\\s*=\\s*text\\s*;"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "revert_commits":  [
+                                                                  "8515af9",
+                                                                  "ca85acf"
+                                                              ],
+                                           "command":  "upstream-washout origin/main on protected files ; ./internal/plugin::TestManagementQuotaPageRendersOffline \u0026\u0026 ./internal/plugin::TestManagementRegisterReferenceEnvelope",
+                                           "result":  "washout -\u003e red; restore worktree discarded",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "unable to revert 8515af9 on disposable worktree (history not separable); proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "Requires Node on PATH. Executes JS from the served embedded HTML against an offline DOM and synthetic fetch; not real browser E2E, account/credential authority, or a claim legacy quota-usage returns successful readings."
+                         },
+                         {
+                             "id":  "QWEN-16",
+                             "title":  "Windows quota refresh wrapper",
+                             "priority":  "P1",
+                             "contract":  "The wrapper invokes the fixed Coding Plan helper arguments with a 1–60s budget, preserves helper exit and stdout/stderr log names, leaves the prior cache untouched on failures, and clears suppression after success.",
+                             "surface":  [
+                                             "ops/refresh-qwen-quota.ps1"
+                                         ],
+                             "files":  [
+                                           "ops/refresh-qwen-quota.ps1",
+                                           "ops/refresh-qwen-quota.md"
+                                       ],
+                             "tests":  [
+                                           "ops/tests/refresh-qwen-quota.test.ps1::case:Success",
+                                           "ops/tests/refresh-qwen-quota.test.ps1::case:UnrelatedError",
+                                           "ops/tests/refresh-qwen-quota.test.ps1::case:SelfTest",
+                                           "ops/tests/refresh-qwen-quota.test.ps1::case:BudgetMaximum",
+                                           "ops/tests/refresh-qwen-quota.test.ps1::case:BudgetTooSmall",
+                                           "ops/tests/refresh-qwen-quota.test.ps1::case:BudgetTooLarge"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Windows PowerShell 5.1 only; run each -Case with a fresh -ArtifactDirectory and require PASS plus RESULT.json.passed=true and matching case/exit. Not part of go test; synthetic recorder only."
+                         },
+                         {
+                             "id":  "QWEN-17",
+                             "title":  "Standalone version and canonical plugin identity",
+                             "priority":  "P0",
+                             "contract":  "VERSION, compiled identity, and registration version agree on a standalone semantic version. Repository URL, runtime plugin ID, and logo path remain canonical.",
+                             "surface":  [
+                                             "VERSION and plugin registration metadata"
+                                         ],
+                             "files":  [
+                                           "VERSION",
+                                           "internal/plugin/version_generated.go",
+                                           "internal/plugin/plugin.go"
+                                       ],
+                             "tests":  [
+                                           "./internal/plugin::TestVersionFilesAgree",
+                                           "./internal/plugin::TestRegistrationUsesCanonicalRepositoryAndPreservesRuntimeID"
+                                       ],
+                             "forbid":  [
+                                            "^\\s*(?:const\\s+)?pluginVersion\\s*=\\s*\"[0-9]+\\.[0-9]+\\.[0-9]+\"",
+                                            "\\bgeneratedVersion\\s*=\\s*\"[0-9.]+\\+[0-9.]+\""
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "revert_commits":  [
+                                                                  "18687a4"
+                                                              ],
+                                           "command":  "upstream-washout origin/main on protected files ; ./internal/plugin::TestVersionFilesAgree \u0026\u0026 ./internal/plugin::TestRegistrationUsesCanonicalRepositoryAndPreservesRuntimeID",
+                                           "result":  "washout -\u003e red; restore worktree discarded",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "unable to revert 18687a4 on disposable worktree (history not separable); proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "The parent CPA ops/update-versions.ps1 owns generation: -Root \u003cworkspace containing CPA-Qwen\u003e -Repository CPA-Qwen -BumpChanged, then the same scope with -Check. No child generator or manual version edit."
+                         },
+                         {
+                             "id":  "QWEN-18",
+                             "title":  "Offline toolchain contracts and source provenance",
+                             "priority":  "P0",
+                             "contract":  "Go checks use an explicit compatible Core SDK and private mod/sum files without rewriting checked-out inputs. Builds emit hashed, not-deployed candidates or failure receipts without overwriting earlier candidates. Snapshot verification requires identical tracked bytes and file sets, refuses nested Git and links, and does not overwrite or accept stale receipts.",
+                             "surface":  [
+                                             "scripts/check-go.py",
+                                             "scripts/build-artifacts.py",
+                                             "scripts/verify-manager-snapshot.py"
+                                         ],
+                             "files":  [
+                                           "scripts/check-go.py",
+                                           "scripts/build-artifacts.py",
+                                           "scripts/verify-manager-snapshot.py",
+                                           "go.mod",
+                                           "go.sum"
+                                       ],
+                             "tests":  [
+                                           "scripts/test_toolchain.py::unittest:ToolchainTests.test_check_go_modes_use_private_modfiles_and_propagate_exit",
+                                           "scripts/test_toolchain.py::unittest:ToolchainTests.test_build_artifacts_publish_only_fingerprinted_candidates",
+                                           "scripts/test_toolchain.py::unittest:ToolchainTests.test_verify_snapshot_rejects_drift_and_never_overwrites_receipts"
+                                       ],
+                             "forbid":  [
+                                            "\\bmod\\s*=\\s*ROOT\\s*/\\s*[\"\\x27]go\\.mod[\"\\x27]",
+                                            "\\breceipt_path\\.open\\(\\s*[\"\\x27]w[\"\\x27]",
+                                            "\\(output\\s*/\\s*\"manifest\\.json\"\\)\\.write_text\\(json\\.dumps\\(\\{\"status\":\\s*\"failed_not_deployed\""
+                                        ],
+                             "guard":  {
+                                           "revert_commits":  [
+
+                                                              ],
+                                           "verified":  "2026-12-05",
+                                           "command":  "upstream-washout origin/main on protected files ; scripts/test_toolchain.py::unittest:ToolchainTests.test_check_go_modes_use_private_modfiles_and_propagate_exit \u0026\u0026 scripts/test_toolchain.py::unittest:ToolchainTests.test_build_artifacts_publish_only_fingerprinted_candidates \u0026\u0026 scripts/test_toolchain.py::unittest:ToolchainTests.test_verify_snapshot_rejects_drift_and_never_overwrites_receipts",
+                                           "result":  "washout -\u003e red; restore worktree discarded",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "no separable introduce commit; proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "Run Python unittest offline (stub Go test/vet and compiler process boundary, real CLI entry points/Git/fixture files). Real repository Go test/vet: python -B scripts/check-go.py --core-source \u003cread-only pin\u003e [--mode vet]; use the SPEC92 SDK integration pin from docs/coding-plan-quota.md evidence. Windows ops cases: QWEN-11/16. tests/live_smoke_test.go requires -tags live and isolated CPA_GATE_* setup; off by default, not run and not counted. Real artifact build, deployment and live auth are out of scope."
+                         }
+                     ]
+}
