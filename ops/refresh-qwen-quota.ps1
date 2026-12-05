@@ -2,19 +2,19 @@ param(
     [Parameter(Mandatory=$true)][string]$QuotaExecutable,
     [string]$BlPath = 'C:\ProgramData\bailian-cli\bl.cmd',
     [Parameter(Mandatory=$true)][string]$CacheFile,
-    [Parameter(Mandatory=$true)][string]$StateFile,
-    [int]$RecoveryTimeoutSeconds = 90,
+    # Legacy notification marker accepted so an older installed launcher keeps
+    # working; it is never read or written any more.
+    [string]$StateFile,
     [switch]$SelfTest,
     [ValidateRange(1,60)][int]$QueryTimeoutSeconds = 15
 )
 $ErrorActionPreference='Stop'
 function Get-QuotaErrorCode([string]$Output){try{$value=$Output|ConvertFrom-Json -ErrorAction Stop;if($value.error -is [string]){return [string]$value.error}}catch{};return ''}
-function Update-LoginPromptState([string]$Code,[string]$Path,[scriptblock]$Notify){if($Code -eq 'not_logged_in'){if(-not(Test-Path -LiteralPath $Path)){$directory=Split-Path -Parent $Path;if($directory){[IO.Directory]::CreateDirectory($directory)|Out-Null};[IO.File]::WriteAllText($Path,[DateTime]::UtcNow.ToString('o'));&$Notify;return 'notified'};return 'suppressed'};if($Code -eq ''){Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue;return 'reset'};return 'ignored'}
 
-# The quota CLI always runs with the same fixed arguments; stdout/stderr keep
-# their historical log names so existing operational notes stay valid.
+# The refresh is one non-interactive helper run with fixed arguments. A missing
+# console login fails here silently: no browser, no dialog, no retry, no cache
+# promotion. Operators renew the login manually (see refresh-qwen-quota.md).
 function Invoke-QuotaRefresh {
-    $directory=Split-Path -Parent $StateFile
     $startInfo=New-Object Diagnostics.ProcessStartInfo
     $startInfo.FileName=$QuotaExecutable
     $startInfo.UseShellExecute=$false
@@ -30,85 +30,45 @@ function Invoke-QuotaRefresh {
     $process.WaitForExit()
     $stdout=$stdoutTask.GetAwaiter().GetResult()
     $stderr=$stderrTask.GetAwaiter().GetResult()
-    [IO.File]::WriteAllText((Join-Path $directory 'refresh.out.log'),$stdout,[Text.Encoding]::UTF8)
-    [IO.File]::WriteAllText((Join-Path $directory 'refresh.err.log'),$stderr,[Text.Encoding]::UTF8)
+    [IO.File]::WriteAllText((Join-Path (Get-LogDirectory) 'refresh.out.log'),$stdout,[Text.Encoding]::UTF8)
+    [IO.File]::WriteAllText((Join-Path (Get-LogDirectory) 'refresh.err.log'),$stderr,[Text.Encoding]::UTF8)
     return New-Object psobject -Property @{ExitCode=$process.ExitCode; Output=$stdout}
 }
 
-# Console quota needs the official CLI's own browser sign-in: it opens the login
-# page and stores the console token in the refresh user's profile.
-function Start-LoginFlow {
-    if(-not (Test-Path -LiteralPath $BlPath)){return $false}
-    try{Start-Process -FilePath $BlPath -ArgumentList 'auth','login','--console' -WindowStyle Hidden;return $true}
-    catch{return $false}
+function Get-LogDirectory {
+    $directory=Split-Path -Parent ([IO.Path]::GetFullPath($CacheFile))
+    if(-not $directory){$directory=(Get-Location).Path}
+    if(-not(Test-Path -LiteralPath $directory)){[IO.Directory]::CreateDirectory($directory)|Out-Null}
+    return $directory
 }
 
-# The notice must not block the refresh task: a scheduled instance that waits
-# for a click blocks every later trigger (MultipleInstancesPolicy=IgnoreNew).
-function Show-LoginPrompt {
-    $notice=Join-Path (Split-Path -Parent $StateFile) 'login-notice.ps1'
-    $lines=@(
-        'Add-Type -AssemblyName System.Windows.Forms',
-        "[void][System.Windows.Forms.MessageBox]::Show('百炼控制台登录已过期。已为你打开登录页面，请在浏览器中完成登录；登录成功后 10 分钟内自动恢复额度刷新。','Qwen 额度需要重新登录',0,64)"
-    )
-    # Windows PowerShell reads a UTF-8 file without a BOM as ANSI, which breaks
-    # the Chinese literal above; the notice is therefore always written with BOM.
-    [IO.File]::WriteAllText($notice,($lines -join "`r`n"),(New-Object System.Text.UTF8Encoding($true)))
-    Start-Process 'powershell.exe' -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',$notice
+# Only a code and an exit status are retained; helper messages, credentials and
+# profile paths never reach this receipt.
+function Write-RefreshResult([int]$ExitCode,[string]$ErrorCode) {
+    $receipt=[ordered]@{exitCode=$ExitCode;errorCode=$ErrorCode;completedAt=[DateTime]::UtcNow.ToString('o')}
+    try{[IO.File]::WriteAllText((Join-Path (Get-LogDirectory) 'refresh.result.json'),($receipt|ConvertTo-Json -Compress),[Text.Encoding]::UTF8)}catch{}
 }
 
 if($SelfTest){
-    $root=Join-Path $env:LOCALAPPDATA ('qwen-login-notify-'+[guid]::NewGuid().ToString('N'))
-    [IO.Directory]::CreateDirectory($root)|Out-Null
-    try{
-        $state=Join-Path $root 'state'
-        $calls=[System.Collections.Generic.List[int]]::new()
-        $notify={$calls.Add(1)}.GetNewClosure()
-        $auth=(@{error='not_logged_in'}|ConvertTo-Json -Compress)
-        $other=(@{error='invalid_response'}|ConvertTo-Json -Compress)
-        $checks=@(
-            ((Get-QuotaErrorCode $auth)-eq 'not_logged_in'),
-            ((Update-LoginPromptState 'not_logged_in' $state $notify)-eq 'notified'),
-            ((Update-LoginPromptState 'not_logged_in' $state $notify)-eq 'suppressed'),
-            ($calls.Count -eq 1),
-            ((Update-LoginPromptState (Get-QuotaErrorCode $other) $state $notify)-eq 'ignored'),
-            ($calls.Count -eq 1),
-            ((Update-LoginPromptState '' $state $notify)-eq 'reset'),
-            (-not(Test-Path $state)),
-            ((Update-LoginPromptState 'not_logged_in' $state $notify)-eq 'notified'),
-            ($calls.Count -eq 2)
-        )
-        if($checks -contains $false){throw 'login notification self-test failed'}
-        Write-Output 'login notification self-test passed'
-    } finally {Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue}
+    $auth=(@{error='not_logged_in'}|ConvertTo-Json -Compress)
+    $other=(@{error='invalid_response'}|ConvertTo-Json -Compress)
+    $checks=@(
+        ((Get-QuotaErrorCode $auth)-eq 'not_logged_in'),
+        ((Get-QuotaErrorCode 'not_logged_in')-eq ''),
+        ((Get-QuotaErrorCode $other)-eq 'invalid_response'),
+        ((Get-QuotaErrorCode 'not json')-eq '')
+    )
+    if($checks -contains $false){throw 'quota refresh self-test failed'}
+    Write-Output 'qwen quota refresh self-test passed: fixed arguments, silent failure, no interactive recovery'
     exit 0
 }
 
-$result=Invoke-QuotaRefresh
-if($result.ExitCode -eq 0){
-    [void](Update-LoginPromptState '' $StateFile {})
-    exit 0
-}
-$code=Get-QuotaErrorCode $result.Output
-if($code -ne 'not_logged_in'){
+try{
+    $result=Invoke-QuotaRefresh
+    Write-RefreshResult $result.ExitCode (Get-QuotaErrorCode $result.Output)
     exit $result.ExitCode
+}catch{
+    try{[IO.File]::WriteAllText((Join-Path (Get-LogDirectory) 'refresh.err.log'),('refresh failed: '+$_.Exception.Message),[Text.Encoding]::UTF8)}catch{}
+    Write-RefreshResult 1 'wrapper_error'
+    exit 1
 }
-if(Test-Path -LiteralPath $StateFile){
-    exit $result.ExitCode
-}
-[void](Update-LoginPromptState $code $StateFile {})
-if(Start-LoginFlow){
-    # A browser that still holds a console session completes the flow at once,
-    # so a short poll can turn the failure into a silent recovery.
-    $deadline=(Get-Date).AddSeconds($RecoveryTimeoutSeconds)
-    while((Get-Date) -lt $deadline){
-        Start-Sleep -Seconds 6
-        $retry=Invoke-QuotaRefresh
-        if($retry.ExitCode -eq 0){
-            Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
-            exit 0
-        }
-    }
-}
-Show-LoginPrompt
-exit $result.ExitCode

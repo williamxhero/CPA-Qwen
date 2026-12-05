@@ -1,6 +1,7 @@
 package bailianquota
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 )
@@ -14,6 +15,32 @@ type codingPlanCacheAttempt struct {
 	CompletedAt string `json:"completedAt,omitempty"`
 	ObservedAt  string `json:"observedAt,omitempty"`
 	CacheSHA256 string `json:"cacheSHA256,omitempty"`
+	// ErrorCode is a bounded classification of the terminal failure, never
+	// helper text or account data. It is absent from running and success frames
+	// and is cleared by the next successful attempt.
+	ErrorCode string `json:"errorCode,omitempty"`
+}
+
+// codingPlanAttemptErrorCodes is the fixed set a terminal failed receipt may
+// publish. It stays a diagnostic fact: cache read codes, transport and
+// maintenance codes are deliberately absent so a stale, corrupt or unwritable
+// cache can never read as a login or quota statement.
+var codingPlanAttemptErrorCodes = map[string]bool{
+	"not_logged_in":       true,
+	"timeout":             true,
+	"invalid_quota":       true,
+	"invalid_response":    true,
+	"needs_configuration": true,
+}
+
+// codingPlanAttemptErrorCode returns the allowlisted Failure code carried by
+// err, or "" when err carries no controlled classification.
+func codingPlanAttemptErrorCode(err error) string {
+	var failure *Failure
+	if !errors.As(err, &failure) || !codingPlanAttemptErrorCodes[failure.Code] {
+		return ""
+	}
+	return failure.Code
 }
 
 func writeCodingPlanAttempt(cachePath string, attempt codingPlanCacheAttempt) error {

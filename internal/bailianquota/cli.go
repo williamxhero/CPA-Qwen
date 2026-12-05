@@ -93,7 +93,7 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer, client
 		attempt := codingPlanCacheAttempt{Version: 1, State: "running", StartedAt: client.Now().UTC().Format(time.RFC3339Nano)}
 		failAttempt := func(err error) int {
 			if *cacheFile != "" {
-				failed := codingPlanCacheAttempt{Version: 1, State: "failed", StartedAt: attempt.StartedAt, CompletedAt: client.Now().UTC().Format(time.RFC3339Nano)}
+				failed := codingPlanCacheAttempt{Version: 1, State: "failed", StartedAt: attempt.StartedAt, CompletedAt: client.Now().UTC().Format(time.RFC3339Nano), ErrorCode: codingPlanAttemptErrorCode(err)}
 				if receiptErr := writeCodingPlanAttempt(*cacheFile, failed); receiptErr != nil {
 					err = receiptErr
 				}
