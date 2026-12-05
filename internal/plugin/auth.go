@@ -2,13 +2,13 @@ package plugin
 
 import (
 	"context"
+	"cpa-credential-qwen/internal/config"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"cpa-credential-qwen/internal/config"
 	"regexp"
 	"strings"
 	"time"
@@ -64,6 +64,11 @@ func (p authProvider) ParseAuth(_ context.Context, req pluginapi.AuthParseReques
 	seed, err := credentialIndexSeed(raw.APIKey, raw.BaseURL, p.cfg)
 	if err != nil {
 		return pluginapi.AuthParseResponse{}, err
+	}
+	// Enrollment validates the same declaration discovery resolves, so a
+	// malformed or endpoint-contradictory product fails before Core persists it.
+	if _, err := declaredProduct(req.RawJSON, raw.BaseURL); err != nil {
+		return pluginapi.AuthParseResponse{}, fmt.Errorf("qwen auth record declares an unsupported product")
 	}
 	attributes["auth_index_seed"] = seed
 	label := accountLabel(p.cfg, raw.APIKey, raw.Label, 0)

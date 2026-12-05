@@ -43,20 +43,29 @@ type Protocols struct {
 	Messages        bool
 }
 type Config struct {
-	BaseURL          string
-	CatalogURL       string
-	ModelPrefix      ModelPrefix
-	APIKeys          []APIKey
-	Catalog          Catalog
-	Protocols        Protocols
-	AllowHTTP        bool
-	RequestTimeout   time.Duration
-	MaxResponseBytes int64
-	QuotaSource      string
-	Command          string
-	CommandArgs      []string
-	CommandTimeout   time.Duration
-	DisplayName      string
+	BaseURL string
+	// BaseURLConfigured reports whether the operator set base-url explicitly.
+	// Only an explicit value (or configured api-keys) may supply a
+	// provider-level endpoint default for a credential that omits its own.
+	BaseURLConfigured bool
+	CatalogURL        string
+	ModelPrefix       ModelPrefix
+	APIKeys           []APIKey
+	Catalog           Catalog
+	Protocols         Protocols
+	AllowHTTP         bool
+	RequestTimeout    time.Duration
+	MaxResponseBytes  int64
+	QuotaSource       string
+	Command           string
+	CommandArgs       []string
+	CommandTimeout    time.Duration
+	DisplayName       string
+
+	// apiKeysExplicitlyEmpty records an operator-declared empty api-keys
+	// list, which stays invalid while an omitted field means host-owned
+	// credentials.
+	apiKeysExplicitlyEmpty bool
 }
 
 type rawConfig struct {
@@ -108,13 +117,15 @@ func Load(body []byte) (Config, error) {
 		return Config{}, err
 	}
 	c := Config{
-		BaseURL:     strings.TrimRight(orDefault(raw.BaseURL, DefaultBaseURL), "/"),
-		ModelPrefix: ModelPrefix{Enabled: orDefault(raw.ModelPrefix.Enabled, false), Value: orDefault(raw.ModelPrefix.Value, DefaultModelPrefix)},
-		Catalog:     Catalog{RefreshInterval: refresh, StaleWhileUnavailable: orDefault(raw.Catalog.StaleWhileUnavailable, true)},
-		Protocols:   Protocols{ChatCompletions: orDefault(raw.Protocols.ChatCompletions, true), Messages: orDefault(raw.Protocols.Messages, true)},
-		AllowHTTP:   raw.AllowHTTP, RequestTimeout: timeout, MaxResponseBytes: orDefault(raw.MaxResponseBytes, DefaultMaxResponseBytes),
+		BaseURL:           strings.TrimRight(orDefault(raw.BaseURL, DefaultBaseURL), "/"),
+		BaseURLConfigured: raw.BaseURL != nil,
+		ModelPrefix:       ModelPrefix{Enabled: orDefault(raw.ModelPrefix.Enabled, false), Value: orDefault(raw.ModelPrefix.Value, DefaultModelPrefix)},
+		Catalog:           Catalog{RefreshInterval: refresh, StaleWhileUnavailable: orDefault(raw.Catalog.StaleWhileUnavailable, true)},
+		Protocols:         Protocols{ChatCompletions: orDefault(raw.Protocols.ChatCompletions, true), Messages: orDefault(raw.Protocols.Messages, true)},
+		AllowHTTP:         raw.AllowHTTP, RequestTimeout: timeout, MaxResponseBytes: orDefault(raw.MaxResponseBytes, DefaultMaxResponseBytes),
 		QuotaSource: orDefault(raw.QuotaSource, "command"), Command: strings.TrimSpace(raw.Command), CommandTimeout: commandTimeout, DisplayName: orDefault(raw.DisplayName, DefaultDisplayName),
-		CommandArgs: append([]string(nil), orDefault(raw.CommandArgs, []string{"--json"})...),
+		CommandArgs:            append([]string(nil), orDefault(raw.CommandArgs, []string{"--json"})...),
+		apiKeysExplicitlyEmpty: raw.APIKeys != nil && len(raw.APIKeys) == 0,
 	}
 	for _, k := range raw.APIKeys {
 		c.APIKeys = append(c.APIKeys, APIKey{Name: strings.TrimSpace(k.Name), Value: strings.TrimSpace(os.ExpandEnv(k.Value))})
@@ -146,19 +157,6 @@ func codingPlanKey(keys []APIKey) bool {
 	return false
 }
 
-func codingPlanHost(base string) bool {
-	parsed, err := url.Parse(base)
-	if err != nil {
-		return false
-	}
-	switch strings.ToLower(parsed.Hostname()) {
-	case "coding.dashscope.aliyuncs.com", "coding-intl.dashscope.aliyuncs.com":
-		return true
-	default:
-		return false
-	}
-}
-
 func PublicID(c Config, id string) string {
 	if c.ModelPrefix.Enabled {
 		return c.ModelPrefix.Value + "/" + id
@@ -170,8 +168,12 @@ func (c Config) validate() error {
 	if err := validateURL("base-url", c.BaseURL, c.AllowHTTP); err != nil {
 		return err
 	}
-	if len(c.APIKeys) == 0 {
-		return fmt.Errorf("api-keys: at least one key is required")
+	// An OMITTED api-keys field means the host owns credentials: Core saves
+	// one copy per connection and the plugin discovers each selected
+	// credential's catalog on demand. An explicitly empty list still declares
+	// key material that does not exist, so it stays an operator error.
+	if c.apiKeysExplicitlyEmpty {
+		return fmt.Errorf("api-keys: at least one key is required when the field is present")
 	}
 	seen := map[string]bool{}
 	for i, k := range c.APIKeys {

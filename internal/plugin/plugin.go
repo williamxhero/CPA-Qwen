@@ -57,11 +57,18 @@ type Manager struct {
 	// when no loop is running.
 	stop chan struct{}
 	done chan struct{}
+
+	// selMu guards selCats: memory-only catalogs for credentials Core
+	// selected, keyed by host identity, credential digest, and address.
+	// selGen invalidates attempts that started before a lifecycle swap.
+	selMu   sync.Mutex
+	selCats map[string]*selectedCatalogEntry
+	selGen  uint64
 }
 
 // NewManager returns a dispatcher whose outbound traffic flows through bridge.
 func NewManager(bridge *HostBridge) *Manager {
-	return &Manager{bridge: bridge}
+	return &Manager{bridge: bridge, selCats: make(map[string]*selectedCatalogEntry)}
 }
 
 // HandleCall dispatches one RPC method and returns envelope bytes. Handler
@@ -81,7 +88,7 @@ func (m *Manager) HandleCall(method string, request []byte) (resp []byte, err er
 	case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
 		return m.handleLifecycle(request)
 	case pluginabi.MethodModelStatic, pluginabi.MethodModelForAuth:
-		return m.handleModels()
+		return m.handleModels(method, request)
 	case pluginabi.MethodPluginShutdown:
 		return m.handleShutdown()
 	case pluginabi.MethodExecutorExecute:
@@ -198,6 +205,7 @@ type capabilities struct {
 	ExecutorOutputFormats []string                     `json:"executor_output_formats,omitempty"`
 	QuotaProvider         bool                         `json:"quota_provider"`
 	ManagementAPI         bool                         `json:"management_api"`
+	SelectedModelRefresh  bool                         `json:"selected_model_refresh"`
 }
 
 type registrationResult struct {
@@ -246,6 +254,7 @@ func registrationEnvelope() []byte {
 			ExecutorOutputFormats: formats,
 			QuotaProvider:         true,
 			ManagementAPI:         true,
+			SelectedModelRefresh:  true,
 		},
 	})
 }
@@ -268,8 +277,12 @@ func (m *Manager) handleLifecycle(request []byte) ([]byte, error) {
 	debugTrace("lifecycle config_loaded key_count=%d prefix_enabled=%t prefix_present=%t", len(cfg.APIKeys), cfg.ModelPrefix.Enabled, cfg.ModelPrefix.Value != "")
 	ctx, cancel := context.WithTimeout(context.Background(), registerRefreshTimeout)
 	defer cancel()
-	if err := m.materializeAuthRecords(ctx, cfg); err != nil {
-		return ErrEnvelope("auth_materialization_failed", err.Error()), nil
+	// Core-owned credentials: there is nothing to materialise and no
+	// provider-wide catalog to fetch. Selected catalogs refresh on demand.
+	if len(cfg.APIKeys) > 0 {
+		if err := m.materializeAuthRecords(ctx, cfg); err != nil {
+			return ErrEnvelope("auth_materialization_failed", err.Error()), nil
+		}
 	}
 	// A nil *HostBridge must not enter the interface as a typed nil, or
 	// catalog's nil-client guard never fires and Refresh panics inside Do.
@@ -278,7 +291,10 @@ func (m *Manager) handleLifecycle(request []byte) ([]byte, error) {
 		client = m.bridge
 	}
 	mgr := catalog.New(cfg, client)
-	refreshErr := refreshOnce(context.Background(), mgr, m.bridge, registerRefreshTimeout, cfg)
+	var refreshErr error
+	if len(cfg.APIKeys) > 0 {
+		refreshErr = refreshOnce(context.Background(), mgr, m.bridge, registerRefreshTimeout, cfg)
+	}
 	debugTrace("lifecycle refresh_complete model_count=%d refresh_error=%t", len(mgr.Models()), refreshErr != nil)
 
 	// Retire any running loop and wait for its exit outside m.mu: a mid-refresh
@@ -305,11 +321,22 @@ func (m *Manager) handleLifecycle(request []byte) ([]byte, error) {
 		mgr.SeedFrom(m.mgr)
 	}
 	m.mgr = mgr
-	stop, done := make(chan struct{}), make(chan struct{})
-	m.stop, m.done = stop, done
+	var stop, done chan struct{}
+	if len(cfg.APIKeys) > 0 {
+		stop, done = make(chan struct{}), make(chan struct{})
+		m.stop, m.done = stop, done
+	}
 	interval := cfg.Catalog.RefreshInterval
 	m.mu.Unlock()
 
+	// Every lifecycle swap invalidates per-selection snapshots and bumps the
+	// generation, so a refresh that was already in flight cannot reinsert
+	// state derived from the previous configuration.
+	m.resetSelectedCatalogs()
+	if stop == nil {
+		// No provider-wide credential exists, so there is nothing to poll.
+		return registrationEnvelope(), nil
+	}
 	m.startRefreshLoop(cfg, mgr, interval, stop, done)
 	return registrationEnvelope(), nil
 }
@@ -399,13 +426,58 @@ func (m *Manager) materializeAuthRecords(ctx context.Context, cfg config.Config)
 	return nil
 }
 
-// handleModels implements model.static / model.for_auth (FR-003): the last
-// good catalog snapshot mapped to wire ModelInfos; empty catalog yields an
-// empty slice, not an error.
-func (m *Manager) handleModels() ([]byte, error) {
+// handleModels implements model.static / model.for_auth (FR-003). model.static
+// and the legacy anonymous model.for_auth request keep serving the provider
+// snapshot; a request carrying a selected credential serves that credential's
+// own catalog and never another one's.
+func (m *Manager) handleModels(method string, request []byte) ([]byte, error) {
 	m.mu.RLock()
-	mgr := m.mgr
+	cfg, mgr := m.cfg, m.mgr
 	m.mu.RUnlock()
+	if method != pluginabi.MethodModelForAuth {
+		return okEnvelope(modelResponse(mgr)), nil
+	}
+	var req pluginapi.AuthModelRequest
+	if len(request) > 0 {
+		if err := json.Unmarshal(request, &req); err != nil {
+			return ErrEnvelope("invalid_request", "malformed model request body"), nil
+		}
+	}
+	if !hasSelectedCredential(req) {
+		return okEnvelope(modelResponse(mgr)), nil
+	}
+	ext := decodeAuthModelExtensions(request)
+	sel, err := resolveSelection(req.AuthID, req.Attributes, req.Metadata, req.StorageJSON, cfg)
+	if err != nil {
+		m.logSelectedModelFailure("selected auth catalog unavailable", err)
+		return ErrEnvelope("unavailable", err.Error()), nil
+	}
+	endpoint, err := catalogEndpoint(sel, cfg)
+	if err != nil {
+		m.logSelectedModelFailure("selected auth catalog unavailable", err)
+		return ErrEnvelope("unavailable", err.Error()), nil
+	}
+	cat, refreshErr := m.selectedCatalog(context.Background(), sel, endpoint, ext.HostCallbackID, selectedCatalogModeFor(ext), cfg)
+	if refreshErr != nil {
+		// Classified category text from the catalog package: no key, no URL.
+		m.logSelectedModelFailure("selected auth catalog unavailable", refreshErr)
+		// A successful answer is the credential's whole model set: never
+		// acknowledge a fetch we could not complete, and never publish an empty
+		// catalog in place of the last good snapshot. An honest empty upstream
+		// answer still takes the success path above.
+		message := "selected auth catalog unavailable"
+		if ext.Refresh {
+			message = "selected auth catalog refresh failed"
+		}
+		return ErrEnvelope("unavailable", message), nil
+	}
+	debugTrace("model for_auth selected_present=%t refresh=%t ensure=%t models=%d", true, ext.Refresh, ext.Ensure, len(modelResponse(cat).Models))
+	return okEnvelope(modelResponse(cat)), nil
+}
+
+// modelResponse maps a snapshot to the wire shape; a nil snapshot is an
+// explicit empty set, never a substitute.
+func modelResponse(mgr *catalog.Manager) pluginapi.ModelResponse {
 	models := make([]pluginapi.ModelInfo, 0)
 	if mgr != nil {
 		for _, rec := range mgr.Models() {
@@ -422,7 +494,16 @@ func (m *Manager) handleModels() ([]byte, error) {
 			})
 		}
 	}
-	return okEnvelope(pluginapi.ModelResponse{Provider: ProviderID, Models: models}), nil
+	return pluginapi.ModelResponse{Provider: ProviderID, Models: models}
+}
+
+// logSelectedModelFailure records a redacted diagnostic: the record identity is
+// reduced to a presence flag and the error is the plugin's own category text.
+func (m *Manager) logSelectedModelFailure(message string, err error) {
+	if m.bridge == nil {
+		return
+	}
+	_ = m.bridge.Log("warn", message, map[string]any{"error": err.Error()})
 }
 
 // shutdownDrainTimeout bounds how long handleShutdown waits for orphaned
@@ -450,6 +531,7 @@ func (m *Manager) handleShutdown() ([]byte, error) {
 	m.mu.Lock()
 	m.cfg, m.mgr = config.Config{}, nil
 	m.mu.Unlock()
+	m.resetSelectedCatalogs()
 	return okEnvelope(struct{}{}), nil
 }
 
@@ -518,7 +600,11 @@ func (m *Manager) closeStop() chan struct{} {
 // category label from the catalog package, never key material (FR-011).
 func refreshOnce(parent context.Context, mgr *catalog.Manager, bridge *HostBridge, timeout time.Duration, cfg config.Config) error {
 	// Fallback: configured materialization input is catalog-only; CPA client
-	// authentication remains owned by its AuthProvider and CPA.
+	// authentication remains owned by its AuthProvider and CPA. With no
+	// configured key there is no provider-wide catalog to refresh.
+	if len(cfg.APIKeys) == 0 {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	err := mgr.Refresh(ctx, cfg.APIKeys[0].Value)
