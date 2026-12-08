@@ -42,10 +42,12 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer, client
 	maxAge := flags.Duration("max-age", 45*time.Minute, "maximum cached reading age")
 	verbose := flags.Bool("verbose", false, "write sanitized progress messages to stderr")
 	flags.Usage = func() {
+		fmt.Fprintln(stderr, "Plan auto refresh producer: bailian-quota --source plan-auto --bl-path PATH --cache-file PATH [--timeout 90s] [--pretty]")
 		fmt.Fprintln(stderr, "Coding Plan helper CLI transport: bailian-quota --protocol qwen-coding-plan-v1 --source coding-plan --bl-path PATH [--cache-file PATH] [--timeout 90s] [--pretty]")
 		fmt.Fprintln(stderr, "Coding Plan credential lane: bailian-quota --protocol qwen-coding-plan-v1 --source coding-plan --token-file PATH --console-region cn-beijing --console-site domestic [--timeout 90s] [--pretty]")
 		fmt.Fprintln(stderr, "Coding Plan cache-only: bailian-quota --protocol qwen-coding-plan-v1 --source coding-plan --cache-only --cache-file PATH [--max-age 45m]")
 		fmt.Fprintln(stderr, "Choose explicit CLI or token transport, never both. No helper auth/login/refresh command or retry; a supplied CLI may refresh internally. Raw-token mode never refreshes; use ap-southeast-1/international for the international site. Query/cache success is not key ownership proof.")
+		fmt.Fprintln(stderr, "plan-auto tries Coding Plan first and falls back to Token Plan monthly only on invalid_quota; it never forges Coding Plan windows from Token Plan.")
 		fmt.Fprintln(stderr, "The following compatibility modes are standalone Token Plan tooling, rejected by the credential quota lane:")
 		fmt.Fprintln(stderr, "Usage: bailian-quota [--json] [--pretty] [--timeout 90s] [--check] [--source bsk|cookie|bl] [--bl-path PATH] [--browser ID] [--cookie HEADER | --cookie-file PATH] [--cache-file PATH] [--cache-only] [--max-age 45m] [--verbose]")
 		fmt.Fprintln(stderr, "bsk uses the already-logged-in browser without focus. cookie is the session-0 service fallback; keep its file outside this repository.")
@@ -59,6 +61,12 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer, client
 		return writeError(stdout, *pretty, failure("invalid_arguments", "invalid flag or flag value; use --help"))
 	}
 	_ = jsonOutput // JSON remains the contract even when explicitly set to false.
+	if *source == "plan-auto" {
+		if *protocol != "" || *tokenFile != "" || *consoleRegion != "" || *consoleSite != "" || *cacheOnly || *check || *cookie != "" || *cookieFile != "" || *browser != "" {
+			return writeError(stdout, *pretty, failure("needs_configuration", "plan_auto_rejects_mixed_transport_flags"))
+		}
+		return runPlanAutoCLI(ctx, flags, stdout, stderr, client, *pretty, *timeout, *blPath, *cacheFile)
+	}
 	if *source == "coding-plan" || *protocol != "" {
 		allowed := true
 		codingBLPathSet := false

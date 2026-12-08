@@ -22,9 +22,10 @@ const maxQuotaStdout = quotawire.MaxStdout
 const maxQuotaStderr = quotawire.MaxStderr
 const maxQuotaError = quotawire.MaxDiagnostic
 
-// FetchQuota queries Coding Plan only. CLI/cache results are candidate readings
-// for Core enrollment/receipt validation, not proof of selected-key ownership.
-// Raw-token queries remain unbound and return no policy quota.
+// FetchQuota returns the reading that matches the selected credential's plan
+// family. CLI/cache results are candidate readings for Core enrollment/receipt
+// validation, not proof of selected-key ownership. Raw-token queries remain
+// unbound and return no policy quota.
 func (m *Manager) FetchQuota(ctx context.Context, req pluginapi.QuotaFetchRequest) (pluginapi.QuotaFetchResponse, error) {
 	empty := pluginapi.QuotaFetchResponse{}
 	if req.Provider != ProviderID {
@@ -46,8 +47,13 @@ func (m *Manager) FetchQuota(ctx context.Context, req pluginapi.QuotaFetchReques
 			return empty, fmt.Errorf("quota credential identity does not match current key and endpoint")
 		}
 	}
-	if resp, ok := monthlyBLQuota(cfg); ok && codingPlanCLIArgs(cfg.CommandArgs) {
-		return resp, nil
+	product := quotaDisplayProduct(req.StorageJSON, baseURL)
+	monthly, monthlyOK := monthlyBLQuota(cfg)
+	if monthlyOK && codingPlanCLIArgs(cfg.CommandArgs) && product != config.ProductCodingPlan {
+		return monthly, nil
+	}
+	if product == config.ProductTokenPlan {
+		return empty, fmt.Errorf("invalid_quota: token_plan_cache_unavailable")
 	}
 	reading, err := fetchCommandQuota(ctx, cfg, key)
 	if err != nil {
@@ -57,6 +63,22 @@ func (m *Manager) FetchQuota(ctx context.Context, req pluginapi.QuotaFetchReques
 		return empty, fmt.Errorf("needs_configuration: account_authority_unverified")
 	}
 	return normalizeCodingPlanQuota(reading, cfg.DisplayName)
+}
+
+// quotaDisplayProduct prefers the credential's own declared product, then an
+// official endpoint inference. It never invents a family for a custom host.
+func quotaDisplayProduct(storage []byte, baseURL string) config.Product {
+	product, err := persistedProduct(storage)
+	if err != nil {
+		return config.ProductUnknown
+	}
+	if product != config.ProductUnknown {
+		if err := config.ValidateProductHost(product, baseURL); err != nil {
+			return config.ProductUnknown
+		}
+		return product
+	}
+	return config.InferProduct(baseURL)
 }
 
 func codingPlanCLIArgs(args []string) bool {
@@ -254,6 +276,7 @@ func monthlyBLQuota(cfg config.Config) (pluginapi.QuotaFetchResponse, bool) {
 	}
 	remaining := (100 - *window.UsedPercent) / 100
 	return pluginapi.QuotaFetchResponse{
+		Subscription:        &pluginapi.QuotaSubscription{Plan: string(config.ProductTokenPlan)},
 		Groups:              []pluginapi.QuotaGroup{{Buckets: []pluginapi.QuotaBucket{{Window: "billing_month", RemainingFraction: remaining, ResetTime: window.ResetTime}}}},
 		ObservedAtMS:        observed.UnixMilli(),
 		TimestampProvenance: "local_cli_acquisition_time",

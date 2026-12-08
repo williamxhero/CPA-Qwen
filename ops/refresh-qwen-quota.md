@@ -141,12 +141,15 @@ comparison and rolls back on mismatch. Compare `vcs.revision` with the accepted
 candidate commit and treat `vcs.modified=true` as a local build rather than the
 pinned candidate.
 
-## Manual login (the only renewal path)
+## Manual login (renewal path)
 
-There is no automatic login or popup. When `refresh.result.json` reports
-`not_logged_in`, the refresh principal must sign in interactively once:
+The scheduled task stays silent on `not_logged_in`. From CPA Manager, the
+credential quota panel launches the console browser login when that code is
+shown (`POST /usage-service/qwen-console-login`). Operators can also run:
 
 ```powershell
+& 'D:\WILL\AGENT\CPA\CPA-Qwen\ops\start-qwen-console-login.ps1'
+# or:
 & 'C:\ProgramData\bailian-cli\bl.cmd' auth login --console
 ```
 

@@ -489,7 +489,7 @@ function Remove-QwenTaskRecord([string]$Name){ Write-FakeRecords (@(Read-FakeRec
             Assert-That ($lines.Count -eq 2) ('hidden launch invoked the helper '+$lines.Count+' times')
             foreach($line in $lines){
                 $arguments=@(($line|ConvertFrom-Json)|ForEach-Object {[string]$_})
-                $expected=@('--json','--source','coding-plan','--protocol','qwen-coding-plan-v1','--bl-path',$helper,'--timeout','15s','--cache-file',$cacheFile)
+                $expected=@('--json','--source','plan-auto','--bl-path',$helper,'--timeout','15s','--cache-file',$cacheFile)
                 Assert-That (($arguments|ConvertTo-Json -Compress) -ceq ($expected|ConvertTo-Json -Compress)) 'scheduled launch did not use the fixed canonical helper arguments'
             }
             Assert-That ([IO.File]::ReadAllText((Join-Path $deploy 'refresh.out.log')) -ceq $notLoggedIn) 'latest helper output was not logged'

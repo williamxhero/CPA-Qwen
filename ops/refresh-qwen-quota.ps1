@@ -21,7 +21,8 @@ function Invoke-QuotaRefresh {
     $startInfo.CreateNoWindow=$true
     $startInfo.RedirectStandardOutput=$true
     $startInfo.RedirectStandardError=$true
-    $startInfo.Arguments='--json --source coding-plan --protocol qwen-coding-plan-v1 --bl-path "'+$BlPath+'" --timeout '+$QueryTimeoutSeconds+'s --cache-file "'+$CacheFile+'"'
+    # plan-auto: Coding Plan first; only invalid_quota falls back to Token Plan monthly.
+    $startInfo.Arguments='--json --source plan-auto --bl-path "'+$BlPath+'" --timeout '+$QueryTimeoutSeconds+'s --cache-file "'+$CacheFile+'"'
     $process=New-Object Diagnostics.Process
     $process.StartInfo=$startInfo
     if(-not $process.Start()){throw 'quota CLI failed to start'}

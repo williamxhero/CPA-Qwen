@@ -27,7 +27,7 @@ if($Case -eq 'NotLoggedIn'){
 }
 $queryBudget='15s'
 if($Case -eq 'BudgetMaximum'){$queryBudget='60s'}
-$expectedArgs=@('--json','--source','coding-plan','--protocol','qwen-coding-plan-v1','--bl-path',$bl,'--timeout',$queryBudget,'--cache-file',$cache)
+$expectedArgs=@('--json','--source','plan-auto','--bl-path',$bl,'--timeout',$queryBudget,'--cache-file',$cache)
 $receipt=[ordered]@{case=$Case;passed=$false;scope='public PowerShell script to synthetic native recorder only; no official CLI or account';expectedArgs=$expectedArgs;expectedExit=$expectedExit}
 try{
     Add-Type -Language CSharp -OutputType ConsoleApplication -OutputAssembly $recorder -ReferencedAssemblies 'System.Web.Extensions' -TypeDefinition @'

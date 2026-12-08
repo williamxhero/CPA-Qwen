@@ -13,6 +13,28 @@ import (
 // fork-requirement: QWEN-06
 // fork-requirement: QWEN-08
 
+func TestMonthlyBLQuotaSkippedForCodingPlanProduct(t *testing.T) {
+	dir := t.TempDir()
+	cache := filepath.Join(dir, "qwen-quota.json")
+	now := time.Now().UTC()
+	observed := now.Add(-time.Minute).Format(time.RFC3339Nano)
+	reset := now.Add(24 * time.Hour).Format(time.RFC3339Nano)
+	body := fmt.Sprintf(`{"source":"bl","observedAt":%q,"windows":[{"window":"1month","usedPercent":25,"resetTime":%q}]}`, observed, reset)
+	if err := os.WriteFile(cache, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := commandManager(t, "coding")
+	m.cfg.Command = filepath.Join(dir, "no-network-helper")
+	m.cfg.CommandArgs = []string{"--source=coding-plan", "--protocol=qwen-coding-plan-v1", "--cache-file=" + cache, "--cache-only", "--max-age=45m"}
+	req := quotaRequest()
+	req.StorageJSON = []byte(`{"api_key":"dummy-selected-key","base_url":"https://coding.dashscope.aliyuncs.com/v1","product":"coding-plan"}`)
+	req.Attributes = map[string]string{"api_key": "dummy-selected-key", "base_url": "https://coding.dashscope.aliyuncs.com/v1"}
+	_, err := m.FetchQuota(context.Background(), req)
+	if err == nil {
+		t.Fatal("coding-plan product accepted a Token Plan monthly cache")
+	}
+}
+
 func TestMonthlyBLQuotaReadsTheSingleStoredWindow(t *testing.T) {
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "qwen-quota.json")
@@ -60,6 +82,9 @@ func TestMonthlyBLQuotaReadsTheSingleStoredWindow(t *testing.T) {
 			}
 			if err != nil || len(got.Groups) != 1 || len(got.Groups[0].Buckets) != 1 {
 				t.Fatalf("wanted exactly one quota bucket: %+v, %v", got, err)
+			}
+			if got.Subscription == nil || got.Subscription.Plan != "token-plan" {
+				t.Fatalf("wanted token-plan subscription label, got %+v", got.Subscription)
 			}
 			if bucket := got.Groups[0].Buckets[0]; bucket.Window != "billing_month" || bucket.RemainingFraction != 0.75 || bucket.ResetTime != reset {
 				t.Fatalf("wanted the stored monthly reading, got %+v", bucket)
