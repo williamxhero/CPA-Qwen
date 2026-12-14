@@ -15,7 +15,7 @@ $cache=Join-Path $root 'cache literal & (one);$name.json'
 $state=Join-Path $root 'login-state'
 $bl=Join-Path $root 'bl literal & (two);$name.exe'
 $utf8=New-Object Text.UTF8Encoding($false)
-$expectedOutput='{"protocol":"qwen-coding-plan-v1","product":"coding-plan","queryStatus":"success","authorityStatus":"needs_configuration","reason":"account_authority_unverified","observedAt":"2026-11-02T12:00:00Z","instanceType":"pro","windows":[{"window":"5h","unit":"requests","used":"38","total":"100","remaining":"62","resetTime":"2026-08-06T07:06:40Z"},{"window":"week","unit":"requests","used":"500","total":"1000","remaining":"500","resetTime":"2026-08-07T10:53:20Z"},{"window":"billing_month","unit":"requests","used":"950","total":"1000","remaining":"50","resetTime":"2026-08-08T14:40:00Z"}]}'
+$expectedOutput='{"protocol":"qwen-token-plan-v1","product":"token-plan","queryStatus":"success","authorityStatus":"needs_configuration","reason":"account_authority_unverified","observedAt":"2026-11-02T12:00:00Z","instanceType":"pro","windows":[{"window":"billing_month","unit":"requests","used":"250","total":"1000","remaining":"750","resetTime":"2026-12-18T00:00:00Z"}]}'
 $expectedExit=0
 if($Case -eq 'UnrelatedError'){
     $expectedOutput='{"error":"invalid_response","message":"synthetic unrelated failure"}'
@@ -27,7 +27,7 @@ if($Case -eq 'NotLoggedIn'){
 }
 $queryBudget='15s'
 if($Case -eq 'BudgetMaximum'){$queryBudget='60s'}
-$expectedArgs=@('--json','--source','plan-auto','--bl-path',$bl,'--timeout',$queryBudget,'--cache-file',$cache)
+$expectedArgs=@('--json','--source','token-plan','--bl-path',$bl,'--timeout',$queryBudget,'--cache-file',$cache)
 $receipt=[ordered]@{case=$Case;passed=$false;scope='public PowerShell script to synthetic native recorder only; no official CLI or account';expectedArgs=$expectedArgs;expectedExit=$expectedExit}
 try{
     Add-Type -Language CSharp -OutputType ConsoleApplication -OutputAssembly $recorder -ReferencedAssemblies 'System.Web.Extensions' -TypeDefinition @'

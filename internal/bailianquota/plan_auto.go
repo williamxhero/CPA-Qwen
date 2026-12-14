@@ -43,25 +43,27 @@ func runPlanAutoCLI(ctx context.Context, flags *flag.FlagSet, stdout, stderr io.
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	coding, codingErr := client.fetchCodingPlanBL(fetchCtx, blPath)
-	if codingErr == nil {
-		hash, err := writeCodingPlanCache(cacheFile, coding)
-		if err != nil {
-			return failAttempt(err)
+	if flags.Lookup("source").Value.String() == "plan-auto" {
+		coding, codingErr := client.fetchCodingPlanBL(fetchCtx, blPath)
+		if codingErr == nil {
+			hash, err := writeCodingPlanCache(cacheFile, coding)
+			if err != nil {
+				return failAttempt(err)
+			}
+			attempt.State = "success"
+			attempt.CompletedAt = client.Now().UTC().Format(time.RFC3339Nano)
+			attempt.ObservedAt, attempt.CacheSHA256 = coding.ObservedAt, hash
+			if err := writeCodingPlanAttempt(cacheFile, attempt); err != nil {
+				return failAttempt(err)
+			}
+			if writeJSON(stdout, pretty, coding) != nil {
+				return failAttempt(failure("output_error", "cannot_write_coding_plan_result"))
+			}
+			return 0
 		}
-		attempt.State = "success"
-		attempt.CompletedAt = client.Now().UTC().Format(time.RFC3339Nano)
-		attempt.ObservedAt, attempt.CacheSHA256 = coding.ObservedAt, hash
-		if err := writeCodingPlanAttempt(cacheFile, attempt); err != nil {
-			return failAttempt(err)
+		if !isInvalidQuota(codingErr) {
+			return failAttempt(codingErr)
 		}
-		if writeJSON(stdout, pretty, coding) != nil {
-			return failAttempt(failure("output_error", "cannot_write_coding_plan_result"))
-		}
-		return 0
-	}
-	if !isInvalidQuota(codingErr) {
-		return failAttempt(codingErr)
 	}
 	token, tokenErr := client.FetchBL(fetchCtx, blPath, false)
 	if tokenErr != nil {
@@ -70,6 +72,7 @@ func runPlanAutoCLI(ctx context.Context, flags *flag.FlagSet, stdout, stderr io.
 		}
 		return failAttempt(tokenErr)
 	}
+	token.Source = TokenPlanSource
 	if err := writeCache(cacheFile, token); err != nil {
 		return failAttempt(err)
 	}

@@ -13,6 +13,23 @@ import (
 // fork-requirement: QWEN-06
 // fork-requirement: QWEN-08
 
+func TestTokenPlanCacheIdentity(t *testing.T) {
+	m := commandManager(t, "coding")
+	cache := filepath.Join(t.TempDir(), "quota.json")
+	m.cfg.CommandArgs = []string{"--source", "token-plan", "--protocol", "qwen-token-plan-v1", "--cache-file", cache, "--cache-only", "--max-age=45m"}
+	for _, source := range []string{"bl", "token-plan"} {
+		now := time.Now().UTC()
+		body := fmt.Sprintf(`{"source":%q,"observedAt":%q,"windows":[{"window":"1month","usedPercent":25,"resetTime":%q}]}`, source, now.Format(time.RFC3339Nano), now.Add(time.Hour).Format(time.RFC3339Nano))
+		if err := os.WriteFile(cache, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r, ok := monthlyBLQuota(m.cfg)
+		if ok != (source == "token-plan") || ok && r.Protocol != "qwen-token-plan-v1" {
+			t.Fatal(source, ok, r.Protocol)
+		}
+	}
+}
+
 func TestMonthlyBLQuotaSkippedForCodingPlanProduct(t *testing.T) {
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "qwen-quota.json")

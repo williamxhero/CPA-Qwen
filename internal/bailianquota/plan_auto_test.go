@@ -13,6 +13,25 @@ import (
 	"time"
 )
 
+func TestTokenPlanOnly(t *testing.T) {
+	client := testClient()
+	calls := 0
+	client.RunBL = func(_ context.Context, _ string, args ...string) ([]byte, []byte, error) {
+		calls++
+		if !reflect.DeepEqual(args, []string{"usage", "token-plan", "--output", "json"}) {
+			t.Fatal(args)
+		}
+		return []byte(blUsage), nil, nil
+	}
+	cache := filepath.Join(t.TempDir(), "quota.json")
+	var out bytes.Buffer
+	code := runCLI(context.Background(), []string{"--source", "token-plan", "--bl-path", "synthetic-bl", "--cache-file", cache}, &out, io.Discard, client)
+	var result Result
+	if code != 0 || calls != 1 || json.Unmarshal(out.Bytes(), &result) != nil || result.Source != TokenPlanSource || len(result.Windows) != 1 || result.Windows[0].Window != "1month" {
+		t.Fatal("missing direct Token Plan result", code, calls)
+	}
+}
+
 func TestPlanAutoPrefersCodingPlan(t *testing.T) {
 	client := testClient()
 	var calls [][]string
@@ -61,7 +80,7 @@ func TestPlanAutoFallsBackToTokenPlanOnInvalidQuota(t *testing.T) {
 		t.Fatalf("token fallback failed: %d %s", code, out.String())
 	}
 	var result Result
-	if json.Unmarshal(out.Bytes(), &result) != nil || result.Source != "bl" || len(result.Windows) != 1 || result.Windows[0].Window != "1month" {
+	if json.Unmarshal(out.Bytes(), &result) != nil || result.Source != TokenPlanSource || len(result.Windows) != 1 || result.Windows[0].Window != "1month" {
 		t.Fatalf("wanted token-plan monthly reading, got %s", out.String())
 	}
 	saved, err := os.ReadFile(cache)

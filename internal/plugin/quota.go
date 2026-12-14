@@ -49,10 +49,10 @@ func (m *Manager) FetchQuota(ctx context.Context, req pluginapi.QuotaFetchReques
 	}
 	product := quotaDisplayProduct(req.StorageJSON, baseURL)
 	monthly, monthlyOK := monthlyBLQuota(cfg)
-	if monthlyOK && codingPlanCLIArgs(cfg.CommandArgs) && product != config.ProductCodingPlan {
+	if monthlyOK && ((monthly.Protocol == "qwen-token-plan-v1" && product == config.ProductTokenPlan) || (monthly.Protocol == bailianquota.CodingPlanProtocol && codingPlanCLIArgs(cfg.CommandArgs) && product != config.ProductCodingPlan)) {
 		return monthly, nil
 	}
-	if product == config.ProductTokenPlan {
+	if product == config.ProductTokenPlan && tokenPlanCLIArgs(cfg.CommandArgs) {
 		return empty, fmt.Errorf("invalid_quota: token_plan_cache_unavailable")
 	}
 	reading, err := fetchCommandQuota(ctx, cfg, key)
@@ -79,6 +79,25 @@ func quotaDisplayProduct(storage []byte, baseURL string) config.Product {
 		return product
 	}
 	return config.InferProduct(baseURL)
+}
+
+func tokenPlanCLIArgs(args []string) bool {
+	source, protocol := "", ""
+	for i := 0; i < len(args); i++ {
+		k, v, ok := strings.Cut(args[i], "=")
+		if !ok && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
+			v = args[i+1]
+			i++
+		}
+		if k == "--source" {
+			source = v
+		}
+		if k == "--protocol" {
+			protocol = v
+		}
+	}
+	_, _, cache := cacheOnlyReading(args)
+	return source == "token-plan" && protocol == "qwen-token-plan-v1" && cache
 }
 
 func codingPlanCLIArgs(args []string) bool {
@@ -259,7 +278,11 @@ func monthlyBLQuota(cfg config.Config) (pluginapi.QuotaFetchResponse, bool) {
 			ResetTime   string   `json:"resetTime"`
 		} `json:"windows"`
 	}
-	if json.Unmarshal(body, &saved) != nil || saved.Source != "bl" || len(saved.Windows) != 1 {
+	expectedSource := "bl"
+	if tokenPlanCLIArgs(cfg.CommandArgs) {
+		expectedSource = bailianquota.TokenPlanSource
+	}
+	if json.Unmarshal(body, &saved) != nil || saved.Source != expectedSource || len(saved.Windows) != 1 {
 		return pluginapi.QuotaFetchResponse{}, false
 	}
 	window := saved.Windows[0]
@@ -280,9 +303,16 @@ func monthlyBLQuota(cfg config.Config) (pluginapi.QuotaFetchResponse, bool) {
 		Groups:              []pluginapi.QuotaGroup{{Buckets: []pluginapi.QuotaBucket{{Window: "billing_month", RemainingFraction: remaining, ResetTime: window.ResetTime}}}},
 		ObservedAtMS:        observed.UnixMilli(),
 		TimestampProvenance: "local_cli_acquisition_time",
-		Protocol:            bailianquota.CodingPlanProtocol,
+		Protocol:            monthlyProtocol(cfg.CommandArgs, saved.Source),
 		AccountProvenance:   "configured_cli_profile",
 	}, true
+}
+
+func monthlyProtocol(args []string, source string) string {
+	if source == "token-plan" && tokenPlanCLIArgs(args) {
+		return "qwen-token-plan-v1"
+	}
+	return bailianquota.CodingPlanProtocol
 }
 
 func cacheOnlyReading(args []string) (string, time.Duration, bool) {
