@@ -5,15 +5,28 @@ param(
     # Legacy notification marker accepted so an older installed launcher keeps
     # working; it is never read or written any more.
     [string]$StateFile,
+    [string]$LoginTaskName = '\CPA-QwenConsoleLogin-Domestic',
+    [string]$LoginLauncher = 'schtasks.exe',
+    [ValidateRange(1,60)][int]$LoginCooldownMinutes = 15,
     [switch]$SelfTest,
     [ValidateRange(1,60)][int]$QueryTimeoutSeconds = 15
 )
 $ErrorActionPreference='Stop'
 function Get-QuotaErrorCode([string]$Output){try{$value=$Output|ConvertFrom-Json -ErrorAction Stop;if($value.error -is [string]){return [string]$value.error}}catch{};return ''}
+function Get-LoginMarkerPath { Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($CacheFile))) 'qwen-console-login-request.json' }
+function Start-InteractiveLogin {
+    $marker=Get-LoginMarkerPath
+    if(Test-Path -LiteralPath $marker){try{$previous=Get-Content $marker -Raw|ConvertFrom-Json;if($previous.task -eq $LoginTaskName -and ([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($previous.startedAt)).TotalMinutes -lt $LoginCooldownMinutes){return}}catch{}}
+    $info=New-Object Diagnostics.ProcessStartInfo
+    $info.FileName=$LoginLauncher; $info.Arguments='/Run /TN "'+$LoginTaskName+'"'; $info.UseShellExecute=$false; $info.CreateNoWindow=$true; $info.RedirectStandardOutput=$true; $info.RedirectStandardError=$true
+    $process=New-Object Diagnostics.Process; $process.StartInfo=$info
+    if(-not $process.Start()){throw 'interactive login task failed to start'}; $process.WaitForExit()
+    if($process.ExitCode -ne 0){throw ('interactive login task returned exit code '+$process.ExitCode)}
+    [IO.File]::WriteAllText((Get-LoginMarkerPath),([ordered]@{task=$LoginTaskName;startedAt=[DateTimeOffset]::UtcNow.ToString('o')}|ConvertTo-Json -Compress),[Text.Encoding]::UTF8)
+}
 
-# The refresh is one non-interactive helper run with fixed arguments. A missing
-# console login fails here silently: no browser, no dialog, no retry, no cache
-# promotion. Operators renew the login manually (see refresh-qwen-quota.md).
+# A missing login starts the pre-installed interactive task in the refresh user's session.
+# The scheduled refresh exits; the next bounded run retries without opening duplicate pages.
 function Invoke-QuotaRefresh {
     $startInfo=New-Object Diagnostics.ProcessStartInfo
     $startInfo.FileName=$QuotaExecutable
@@ -21,8 +34,8 @@ function Invoke-QuotaRefresh {
     $startInfo.CreateNoWindow=$true
     $startInfo.RedirectStandardOutput=$true
     $startInfo.RedirectStandardError=$true
-    # plan-auto: Coding Plan first; only invalid_quota falls back to Token Plan monthly.
-    $startInfo.Arguments='--json --source plan-auto --bl-path "'+$BlPath+'" --timeout '+$QueryTimeoutSeconds+'s --cache-file "'+$CacheFile+'"'
+    # Read only the enrolled Token Plan monthly quota.
+    $startInfo.Arguments='--json --source token-plan --bl-path "'+$BlPath+'" --timeout '+$QueryTimeoutSeconds+'s --cache-file "'+$CacheFile+'"'
     $process=New-Object Diagnostics.Process
     $process.StartInfo=$startInfo
     if(-not $process.Start()){throw 'quota CLI failed to start'}
@@ -65,9 +78,9 @@ if($SelfTest){
 }
 
 try{
-    $result=Invoke-QuotaRefresh
-    Write-RefreshResult $result.ExitCode (Get-QuotaErrorCode $result.Output)
-    exit $result.ExitCode
+    $result=Invoke-QuotaRefresh; $errorCode=Get-QuotaErrorCode $result.Output
+    if($errorCode -eq 'not_logged_in'){try{Start-InteractiveLogin}catch{Write-RefreshResult 1 'login_task_error';exit 1}}
+    Write-RefreshResult $result.ExitCode $errorCode; exit $result.ExitCode
 }catch{
     try{[IO.File]::WriteAllText((Join-Path (Get-LogDirectory) 'refresh.err.log'),('refresh failed: '+$_.Exception.Message),[Text.Encoding]::UTF8)}catch{}
     Write-RefreshResult 1 'wrapper_error'

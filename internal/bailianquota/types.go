@@ -8,6 +8,7 @@ import (
 )
 
 const (
+	TokenPlanSource  = "token-plan"
 	DefaultBSK       = "C:/Users/will/.local/bin/bsk"
 	ConsoleURL       = "https://bailian.console.aliyun.com/cn-beijing/?tab=model#/subscription/token-plan/personal"
 	RPCURL           = "https://bailian-cs.console.aliyun.com/data/api.json"
@@ -34,7 +35,7 @@ type Result struct {
 // MarshalJSON preserves the browser/cookie contract, including empty arrays,
 // while keeping unsupported fields out of live and cached bl readings.
 func (r Result) MarshalJSON() ([]byte, error) {
-	if r.Source == "bl" {
+	if r.Source == "bl" || r.Source == TokenPlanSource {
 		return json.Marshal(struct {
 			Source     string   `json:"source"`
 			ObservedAt string   `json:"observedAt"`

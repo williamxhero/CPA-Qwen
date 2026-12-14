@@ -42,6 +42,7 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer, client
 	maxAge := flags.Duration("max-age", 45*time.Minute, "maximum cached reading age")
 	verbose := flags.Bool("verbose", false, "write sanitized progress messages to stderr")
 	flags.Usage = func() {
+		fmt.Fprintln(stderr, "Token Plan refresh: bailian-quota --source token-plan --bl-path PATH --cache-file PATH [--timeout 90s]")
 		fmt.Fprintln(stderr, "Plan auto refresh producer: bailian-quota --source plan-auto --bl-path PATH --cache-file PATH [--timeout 90s] [--pretty]")
 		fmt.Fprintln(stderr, "Coding Plan helper CLI transport: bailian-quota --protocol qwen-coding-plan-v1 --source coding-plan --bl-path PATH [--cache-file PATH] [--timeout 90s] [--pretty]")
 		fmt.Fprintln(stderr, "Coding Plan credential lane: bailian-quota --protocol qwen-coding-plan-v1 --source coding-plan --token-file PATH --console-region cn-beijing --console-site domestic [--timeout 90s] [--pretty]")
@@ -61,7 +62,7 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer, client
 		return writeError(stdout, *pretty, failure("invalid_arguments", "invalid flag or flag value; use --help"))
 	}
 	_ = jsonOutput // JSON remains the contract even when explicitly set to false.
-	if *source == "plan-auto" {
+	if *source == "plan-auto" || *source == TokenPlanSource {
 		if *protocol != "" || *tokenFile != "" || *consoleRegion != "" || *consoleSite != "" || *cacheOnly || *check || *cookie != "" || *cookieFile != "" || *browser != "" {
 			return writeError(stdout, *pretty, failure("needs_configuration", "plan_auto_rejects_mixed_transport_flags"))
 		}
