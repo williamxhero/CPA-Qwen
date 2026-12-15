@@ -25,8 +25,8 @@ const (
 	ProductCodingPlan Product = "coding-plan"
 )
 
-// tokenPlanHost matches official Token Plan endpoints in any region.
-var tokenPlanHost = regexp.MustCompile(`^token-plan(\.[a-z0-9-]+)*\.maas\.aliyuncs\.com$`)
+// modelStudioTokenPlanHost matches Alibaba ModelStudio Token Plan endpoints.
+var modelStudioTokenPlanHost = regexp.MustCompile(`^token-plan(\.[a-z0-9-]+)*\.maas\.aliyuncs\.com$`)
 
 // ParseProduct maps a declared product value. "" is unset, not invalid: it
 // means the record carries no product. Any other unknown value is an error so
@@ -44,14 +44,16 @@ func ParseProduct(raw string) (Product, error) {
 	}
 }
 
-// codingPlanHost reports whether baseURL already points at the Coding Plan
-// service.
-func codingPlanHost(baseURL string) bool {
+func endpointHostname(baseURL string) string {
 	parsed, err := url.Parse(baseURL)
 	if err != nil {
-		return false
+		return ""
 	}
-	switch strings.ToLower(parsed.Hostname()) {
+	return strings.ToLower(parsed.Hostname())
+}
+
+func codingPlanHostname(host string) bool {
+	switch host {
 	case "coding.dashscope.aliyuncs.com", "coding-intl.dashscope.aliyuncs.com":
 		return true
 	default:
@@ -61,23 +63,38 @@ func codingPlanHost(baseURL string) bool {
 
 // IsCodingPlanHost reports whether the endpoint is an official Coding Plan
 // service, so its catalog lives under the same host.
-func IsCodingPlanHost(baseURL string) bool { return codingPlanHost(baseURL) }
+func IsCodingPlanHost(baseURL string) bool {
+	return codingPlanHostname(endpointHostname(baseURL))
+}
+
+func qwenCloudTokenPlanHostname(host string) bool {
+	switch strings.TrimSuffix(host, ".") {
+	case "token-plan.maas.qianwenaiapi.com", "token-plan.maas.qwencloudapi.com":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsQwenCloudTokenPlanHost reports whether the endpoint belongs to QwenCloud's
+// China or international Token Plan service.
+func IsQwenCloudTokenPlanHost(baseURL string) bool {
+	return qwenCloudTokenPlanHostname(endpointHostname(baseURL))
+}
 
 // InferProduct returns the plan family of an OFFICIAL Qwen endpoint and
 // ProductUnknown for every other host. Guessing a product for a custom host
 // could send a credential to a host it was not selected for.
 func InferProduct(baseURL string) Product {
-	parsed, err := url.Parse(baseURL)
-	if err != nil {
+	host := endpointHostname(baseURL)
+	switch {
+	case codingPlanHostname(host):
+		return ProductCodingPlan
+	case qwenCloudTokenPlanHostname(host), modelStudioTokenPlanHost.MatchString(host):
+		return ProductTokenPlan
+	default:
 		return ProductUnknown
 	}
-	if codingPlanHost(baseURL) {
-		return ProductCodingPlan
-	}
-	if tokenPlanHost.MatchString(strings.ToLower(parsed.Hostname())) {
-		return ProductTokenPlan
-	}
-	return ProductUnknown
 }
 
 // ValidateProductHost rejects a declaration that contradicts the plan family

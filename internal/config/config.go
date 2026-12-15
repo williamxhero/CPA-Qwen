@@ -15,7 +15,6 @@ import (
 
 const (
 	DefaultBaseURL          = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
-	CodingPlanCatalogURL    = "https://coding.dashscope.aliyuncs.com/v1/models"
 	DefaultModelPrefix      = "qwen"
 	DefaultRefreshInterval  = 30 * time.Minute
 	DefaultRequestTimeout   = 5 * time.Minute
@@ -130,31 +129,11 @@ func Load(body []byte) (Config, error) {
 	for _, k := range raw.APIKeys {
 		c.APIKeys = append(c.APIKeys, APIKey{Name: strings.TrimSpace(k.Name), Value: strings.TrimSpace(os.ExpandEnv(k.Value))})
 	}
-	c.CatalogURL = catalogURL(c.BaseURL, c.APIKeys)
+	c.CatalogURL = c.BaseURL + "/models"
 	if err := c.validate(); err != nil {
 		return Config{}, err
 	}
 	return c, nil
-}
-
-// catalogURL keeps chat routing on the configured base URL. A Coding Plan
-// key is rejected by the Token Plan models endpoint, so discovery uses the
-// Coding Plan catalog unless the configured host is already a Coding Plan host.
-func catalogURL(base string, keys []APIKey) string {
-	base = strings.TrimRight(base, "/")
-	if codingPlanKey(keys) && !codingPlanHost(base) {
-		return CodingPlanCatalogURL
-	}
-	return base + "/models"
-}
-
-func codingPlanKey(keys []APIKey) bool {
-	for _, key := range keys {
-		if strings.HasPrefix(key.Value, "sk-sp-") {
-			return true
-		}
-	}
-	return false
 }
 
 func PublicID(c Config, id string) string {

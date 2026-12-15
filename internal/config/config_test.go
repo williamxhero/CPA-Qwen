@@ -27,7 +27,7 @@ func TestConfigDefaultsAndEnvironmentExpansion(t *testing.T) {
 	}
 }
 
-func TestCodingPlanKeyDiscoversCodingPlanCatalog(t *testing.T) {
+func TestKeyPrefixDoesNotRedirectConfiguredCatalog(t *testing.T) {
 	c, err := Load([]byte("api-keys:\n  - value: sk-sp-dummy\ncommand: quota-stub\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestCodingPlanKeyDiscoversCodingPlanCatalog(t *testing.T) {
 	if c.BaseURL != DefaultBaseURL {
 		t.Fatalf("base url = %s", c.BaseURL)
 	}
-	if c.CatalogURL != CodingPlanCatalogURL {
+	if c.CatalogURL != DefaultBaseURL+"/models" {
 		t.Fatalf("catalog url = %s", c.CatalogURL)
 	}
 }

@@ -514,6 +514,40 @@ func TestReconfigureDropsSelectedCatalogsWithoutServingThem(t *testing.T) {
 	}
 }
 
+func TestModelsForAuthDiscoversQwenCloudTokenPlanWithoutDeclaredProduct(t *testing.T) {
+	for _, hostname := range []string{"token-plan.maas.qianwenaiapi.com", "token-plan.maas.qwencloudapi.com"} {
+		t.Run(hostname, func(t *testing.T) {
+			base := "https://" + hostname + "/compatible-mode/v1"
+			const key = "sk-sp-selected-key"
+			host := &catalogHost{models: map[string][]string{hostname: {"token-plan-model"}}}
+			m, f := newSelectedManager(t, authOnlyYAML, host)
+
+			raw := mustCall(t, m, mustJSON(authModelABI{
+				AuthModelRequest: pluginapi.AuthModelRequest{
+					AuthID:       "qwencloud-auth",
+					AuthProvider: ProviderID,
+					StorageJSON:  storageJSON(t, key, base),
+				},
+				HostCallbackID: "qwencloud-callback",
+				Ensure:         true,
+			}))
+			if ids := modelIDs(t, raw); len(ids) != 1 || ids[0] != "token-plan-model" {
+				t.Fatalf("selected catalog models = %v", ids)
+			}
+			gets := hostHTTPCalls(t, f)
+			if len(gets) != 1 {
+				t.Fatalf("catalog requests = %d, want 1", len(gets))
+			}
+			if gets[0].Method != http.MethodGet || gets[0].URL != base+"/models" {
+				t.Fatalf("catalog request = %s %s", gets[0].Method, gets[0].URL)
+			}
+			if gets[0].Headers.Get("Authorization") != "Bearer "+key || gets[0].HostCallbackID != "qwencloud-callback" {
+				t.Fatal("catalog request was not bound to the selected credential")
+			}
+		})
+	}
+}
+
 func TestModelsForAuthNeverRedirectsTokenPlanToCodingPlan(t *testing.T) {
 	host := &catalogHost{models: map[string][]string{"token-plan.cn-beijing.maas.aliyuncs.com": {"tp-model"}}}
 	m, f := newSelectedManager(t, authOnlyYAML, host)
@@ -528,10 +562,6 @@ func TestModelsForAuthNeverRedirectsTokenPlanToCodingPlan(t *testing.T) {
 	if len(gets) != 1 || gets[0].URL != config.DefaultBaseURL+"/models" {
 		t.Fatalf("token plan discovery redirected: %#v", gets)
 	}
-	if gets[0].URL == config.CodingPlanCatalogURL {
-		t.Fatal("selected token plan record was sent to the coding plan catalog")
-	}
-
 	// A coding plan product on a non-coding host cannot be served without
 	// crossing hosts, so it is unavailable rather than redirected.
 	raw, _ = m.HandleCall(pluginabi.MethodModelForAuth, authModelCall(t, "auth-b", "sk-sp-looking-key", config.DefaultBaseURL, map[string]string{"product": "coding-plan"}, "", true))
@@ -540,6 +570,26 @@ func TestModelsForAuthNeverRedirectsTokenPlanToCodingPlan(t *testing.T) {
 	}
 	if n := len(hostHTTPCalls(t, f)); n != 1 {
 		t.Fatalf("coding plan selection crossed hosts: %d requests", n)
+	}
+}
+
+func TestLegacySelectedTokenHostDoesNotUseGlobalCodingCatalog(t *testing.T) {
+	host := &catalogHost{
+		models: map[string][]string{"coding.dashscope.aliyuncs.com": {"coding-model"}},
+		status: map[string]int{"token-plan.cn-beijing.maas.aliyuncs.com": http.StatusUnauthorized},
+	}
+	m, f := newSelectedManager(t, "api-keys:\n  - value: sk-sp-configured-key\ncommand: quota-stub\n", host)
+	// A legacy record has no explicit product. Even with a stale provider-wide
+	// catalog address, its Token Plan endpoint remains authoritative.
+	m.cfg.CatalogURL = "https://coding.dashscope.aliyuncs.com/v1/models"
+
+	raw := mustCall(t, m, authModelCall(t, "legacy-auth", "legacy-selected-key", config.DefaultBaseURL, nil, "", true))
+	if env := decodeEnv(t, raw); env.OK || env.Error == nil || env.Error.Code != "unavailable" {
+		t.Fatalf("selected endpoint rejection was not reported: %s", raw)
+	}
+	gets := hostHTTPCalls(t, f)
+	if len(gets) != 1 || gets[0].URL != config.DefaultBaseURL+"/models" {
+		t.Fatalf("legacy selected catalog used the wrong endpoint: %d requests", len(gets))
 	}
 }
 

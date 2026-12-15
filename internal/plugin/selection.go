@@ -150,10 +150,8 @@ func resolveSelection(authID string, attributes map[string]string, metadata map[
 	return newSelection(authID, key, base, product), nil
 }
 
-// catalogEndpoint resolves the catalog address for a selection. An explicit
-// product always wins and never crosses hosts; the operator's configured
-// catalog applies only to the endpoint the operator configured; an official
-// host may be classified without guessing. Anything ambiguous is unavailable.
+// catalogEndpoint keeps discovery on the selected credential's own endpoint.
+// A custom endpoint requires a declared product or a matching legacy config.
 func catalogEndpoint(sel selection, cfg config.Config) (string, error) {
 	switch sel.Product {
 	case config.ProductTokenPlan:
@@ -166,11 +164,8 @@ func catalogEndpoint(sel selection, cfg config.Config) (string, error) {
 		}
 		return "", fmt.Errorf("selected auth catalog unavailable: coding plan catalog has no compatible endpoint")
 	}
-	if providerGlobalsAllowed(cfg) && strings.TrimRight(cfg.BaseURL, "/") == sel.BaseURL && cfg.CatalogURL != "" {
-		return cfg.CatalogURL, nil
-	}
-	switch config.InferProduct(sel.BaseURL) {
-	case config.ProductTokenPlan, config.ProductCodingPlan:
+	if config.InferProduct(sel.BaseURL) != config.ProductUnknown ||
+		(providerGlobalsAllowed(cfg) && strings.TrimRight(cfg.BaseURL, "/") == sel.BaseURL) {
 		return sel.BaseURL + "/models", nil
 	}
 	return "", fmt.Errorf("selected auth catalog unavailable: product is not declared for this endpoint")

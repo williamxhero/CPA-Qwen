@@ -33,8 +33,15 @@ func TestInferProductOnlyForOfficialEndpoints(t *testing.T) {
 	}{
 		{DefaultBaseURL, ProductTokenPlan},
 		{"https://token-plan.cn-shanghai.maas.aliyuncs.com/compatible-mode/v1", ProductTokenPlan},
+		{"https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", ProductTokenPlan},
+		{"https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", ProductTokenPlan},
+		{"https://TOKEN-PLAN.MAAS.QWENCLOUDAPI.COM./compatible-mode/v1", ProductTokenPlan},
 		{"https://coding.dashscope.aliyuncs.com/v1", ProductCodingPlan},
 		{"https://coding-intl.dashscope.aliyuncs.com/v1", ProductCodingPlan},
+		{"https://maas.qianwenaiapi.com/compatible-mode/v1", ProductUnknown},
+		{"https://maas.qwencloudapi.com/compatible-mode/v1", ProductUnknown},
+		{"https://token-plan.cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1", ProductUnknown},
+		{"https://token-plan.maas.qwencloudapi.com.example.test/compatible-mode/v1", ProductUnknown},
 		{"https://custom.test/v1", ProductUnknown},
 		{"http://127.0.0.1:8080/v1", ProductUnknown},
 	} {

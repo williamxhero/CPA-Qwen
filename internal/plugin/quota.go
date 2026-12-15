@@ -47,6 +47,10 @@ func (m *Manager) FetchQuota(ctx context.Context, req pluginapi.QuotaFetchReques
 			return empty, fmt.Errorf("quota credential identity does not match current key and endpoint")
 		}
 	}
+	// The configured CLI and caches report Bailian account quota.
+	if config.IsQwenCloudTokenPlanHost(baseURL) {
+		return empty, fmt.Errorf("needs_configuration: qwencloud_quota_unsupported")
+	}
 	product := quotaDisplayProduct(req.StorageJSON, baseURL)
 	monthly, monthlyOK := monthlyBLQuota(cfg)
 	if monthlyOK && ((monthly.Protocol == "qwen-token-plan-v1" && product == config.ProductTokenPlan) || (monthly.Protocol == bailianquota.CodingPlanProtocol && codingPlanCLIArgs(cfg.CommandArgs) && product != config.ProductCodingPlan)) {

@@ -30,6 +30,44 @@ func TestTokenPlanCacheIdentity(t *testing.T) {
 	}
 }
 
+func TestQwenCloudTokenPlanDoesNotUseBailianQuotaCache(t *testing.T) {
+	for _, tc := range []struct {
+		commandSource string
+		protocol      string
+		cacheSource   string
+	}{
+		{"token-plan", "qwen-token-plan-v1", "token-plan"},
+		{"coding-plan", "qwen-coding-plan-v1", "bl"},
+	} {
+		t.Run(tc.commandSource, func(t *testing.T) {
+			dir := t.TempDir()
+			cache := filepath.Join(dir, "quota.json")
+			now := time.Now().UTC()
+			body := fmt.Sprintf(`{"source":%q,"observedAt":%q,"windows":[{"window":"1month","usedPercent":25,"resetTime":%q}]}`, tc.cacheSource, now.Format(time.RFC3339Nano), now.Add(time.Hour).Format(time.RFC3339Nano))
+			if err := os.WriteFile(cache, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m := commandManager(t, "coding")
+			m.cfg.Command = filepath.Join(dir, "no-network-helper")
+			m.cfg.CommandArgs = []string{"--source=" + tc.commandSource, "--protocol=" + tc.protocol, "--cache-file=" + cache, "--cache-only", "--max-age=45m"}
+			if got, err := m.FetchQuota(context.Background(), quotaRequest()); err != nil || len(got.Groups) != 1 {
+				t.Fatalf("Bailian quota control = %+v, %v", got, err)
+			}
+			for _, hostname := range []string{"token-plan.maas.qianwenaiapi.com", "token-plan.maas.qwencloudapi.com"} {
+				base := "https://" + hostname + "/compatible-mode/v1"
+				for _, product := range []string{"", "token-plan"} {
+					req := quotaRequest()
+					req.StorageJSON = storageJSON(t, "dummy-selected-key", base, product)
+					got, err := m.FetchQuota(context.Background(), req)
+					if err == nil || err.Error() != "needs_configuration: qwencloud_quota_unsupported" || len(got.Groups) != 0 || got.Subscription != nil {
+						t.Fatalf("quota for %s product %q = %+v, %v", hostname, product, got, err)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestMonthlyBLQuotaSkippedForCodingPlanProduct(t *testing.T) {
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "qwen-quota.json")
