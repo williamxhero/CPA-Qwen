@@ -127,10 +127,7 @@ func (p authProvider) RefreshAuth(_ context.Context, req pluginapi.AuthRefreshRe
 // The host prefers this opaque digest to a legacy file-path index.
 func credentialIndexSeed(key, baseURL string, cfg config.Config) (string, error) {
 	if baseURL == "" {
-		baseURL = cfg.BaseURL
-	}
-	if baseURL == "" {
-		baseURL = config.DefaultBaseURL
+		baseURL = cfg.LegacyCredentialBaseURL()
 	}
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if config.ValidateCredentialBaseURL(baseURL) != nil {

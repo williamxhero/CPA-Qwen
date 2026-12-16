@@ -71,7 +71,6 @@ func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []b
 	// Resolve the catalog address BEFORE replacing the base URL, so the
 	// operator-configured endpoint only ever applies to its own record.
 	endpoint, endpointErr := catalogEndpoint(sel, cfg)
-	cfg.BaseURL = sel.BaseURL
 	var rec catalog.ModelRecord
 	var found bool
 	if endpointErr == nil && req.Model != "" {
@@ -79,10 +78,11 @@ func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []b
 			rec, found = selected.Lookup(req.Model)
 		}
 	}
-	// Temporary compatibility: a legacy install that still configures
-	// plugin-level keys keeps resolving against the provider snapshot until
-	// the verified Core migration lands. A Core-owned install never does.
-	if !found && providerGlobalsAllowed(cfg) && mgr != nil && req.Model != "" {
+	// Keep the provider snapshot fallback for legacy installs. Qwen Cloud
+	// connections require their own endpoint's catalog when the URLs differ.
+	legacyCatalogMatches := sel.BaseURL == cfg.BaseURL ||
+		!config.IsQwenCloudTokenPlanHost(sel.BaseURL) && !config.IsQwenCloudTokenPlanHost(cfg.BaseURL)
+	if !found && providerGlobalsAllowed(cfg) && legacyCatalogMatches && mgr != nil && req.Model != "" {
 		rec, found = mgr.Lookup(req.Model)
 	}
 	// Eviction must not make a still-registered selection unroutable: rebuild
@@ -100,6 +100,7 @@ func (m *Manager) resolveExecution(req executorRequest) (*resolvedExecution, []b
 			StatusCode: http.StatusNotFound,
 		})
 	}
+	cfg.BaseURL = sel.BaseURL
 	return &resolvedExecution{cfg: cfg, rec: rec, key: sel.Key, tools: *shared.NewResponseTools()}, nil
 }
 

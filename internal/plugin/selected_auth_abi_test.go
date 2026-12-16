@@ -548,23 +548,79 @@ func TestModelsForAuthDiscoversQwenCloudTokenPlanWithoutDeclaredProduct(t *testi
 	}
 }
 
+func TestManagerQuotaModeKeepsBailianAndQwenCloudInferenceSeparate(t *testing.T) {
+	const oldBase = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	const cloudBase = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"
+	host := &catalogHost{models: map[string][]string{
+		"token-plan.cn-beijing.maas.aliyuncs.com": {"old-model"},
+		"token-plan.maas.qianwenaiapi.com":        {"cloud-model"},
+	}}
+	yaml := "api-keys: [{value: old-key}]\nbase-url: " + oldBase + "\nquota-source: manager\n"
+	m, f := newSelectedManager(t, yaml, host)
+	raw, err := m.HandleCall(pluginabi.MethodPluginRegister, lifecycleBody(yaml))
+	if err != nil || !decodeEnv(t, raw).OK {
+		t.Fatalf("registration without a quota command failed: %s, %v", raw, err)
+	}
+	execute := func(id, key, base, model string) []byte {
+		t.Helper()
+		req := execABI{ExecutorRequest: pluginapi.ExecutorRequest{
+			AuthID: id, AuthProvider: ProviderID, Model: model, SourceFormat: "openai",
+			StorageJSON:     storageJSON(t, key, base),
+			OriginalRequest: []byte(`{"messages":[{"role":"user","content":"hi"}]}`),
+		}}
+		raw, err := m.HandleCall(pluginabi.MethodExecutorExecute, mustJSON(req))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	if env := decodeEnv(t, execute("cloud", "cloud-key", cloudBase, "old-model")); env.OK {
+		t.Fatal("cloud inference resolved a model from the Bailian plugin-wide catalog")
+	}
+	if ids := modelIDs(t, mustCall(t, m, authModelCall(t, "cloud", "cloud-key", cloudBase, nil, "cloud-callback", true))); len(ids) != 1 || ids[0] != "cloud-model" {
+		t.Fatalf("cloud models after refresh = %v", ids)
+	}
+	if env := decodeEnv(t, execute("cloud", "cloud-key", cloudBase, "cloud-model")); !env.OK {
+		t.Fatalf("cloud inference failed: %+v", env.Error)
+	}
+	if env := decodeEnv(t, execute("old", "old-key", "", "old-model")); !env.OK {
+		t.Fatalf("legacy inference failed: %+v", env.Error)
+	}
+	calls := hostHTTPCalls(t, f)
+	if len(calls) != 5 {
+		t.Fatalf("upstream requests = %d, want 5", len(calls))
+	}
+	for i, want := range []struct{ method, url, key string }{
+		{http.MethodGet, oldBase + "/models", "old-key"},
+		{http.MethodGet, cloudBase + "/models", "cloud-key"},
+		{http.MethodGet, cloudBase + "/models", "cloud-key"},
+		{http.MethodPost, cloudBase + "/chat/completions", "cloud-key"},
+		{http.MethodPost, oldBase + "/chat/completions", "old-key"},
+	} {
+		got := calls[i]
+		if got.Method != want.method || got.URL != want.url || got.Headers.Get("Authorization") != "Bearer "+want.key {
+			t.Fatalf("request %d selected the wrong endpoint or key", i)
+		}
+	}
+}
+
 func TestModelsForAuthNeverRedirectsTokenPlanToCodingPlan(t *testing.T) {
 	host := &catalogHost{models: map[string][]string{"token-plan.cn-beijing.maas.aliyuncs.com": {"tp-model"}}}
 	m, f := newSelectedManager(t, authOnlyYAML, host)
 
 	// A coding-plan-shaped key prefix on an explicitly selected Token Plan
 	// record must not redirect discovery to the Coding Plan catalog.
-	raw, _ := m.HandleCall(pluginabi.MethodModelForAuth, authModelCall(t, "auth-a", "sk-sp-looking-key", config.DefaultBaseURL, map[string]string{"product": "token-plan"}, "", true))
+	raw, _ := m.HandleCall(pluginabi.MethodModelForAuth, authModelCall(t, "auth-a", "sk-sp-looking-key", config.LegacyBailianBaseURL, map[string]string{"product": "token-plan"}, "", true))
 	if ids := modelIDs(t, raw); len(ids) != 1 || ids[0] != "tp-model" {
 		t.Fatalf("token plan models = %v", ids)
 	}
 	gets := hostHTTPCalls(t, f)
-	if len(gets) != 1 || gets[0].URL != config.DefaultBaseURL+"/models" {
+	if len(gets) != 1 || gets[0].URL != config.LegacyBailianBaseURL+"/models" {
 		t.Fatalf("token plan discovery redirected: %#v", gets)
 	}
 	// A coding plan product on a non-coding host cannot be served without
 	// crossing hosts, so it is unavailable rather than redirected.
-	raw, _ = m.HandleCall(pluginabi.MethodModelForAuth, authModelCall(t, "auth-b", "sk-sp-looking-key", config.DefaultBaseURL, map[string]string{"product": "coding-plan"}, "", true))
+	raw, _ = m.HandleCall(pluginabi.MethodModelForAuth, authModelCall(t, "auth-b", "sk-sp-looking-key", config.LegacyBailianBaseURL, map[string]string{"product": "coding-plan"}, "", true))
 	if env := decodeEnv(t, raw); env.OK || env.Error == nil || env.Error.Code != "unavailable" {
 		t.Fatalf("coding plan on a token plan host was served: %s", raw)
 	}
@@ -583,12 +639,12 @@ func TestLegacySelectedTokenHostDoesNotUseGlobalCodingCatalog(t *testing.T) {
 	// catalog address, its Token Plan endpoint remains authoritative.
 	m.cfg.CatalogURL = "https://coding.dashscope.aliyuncs.com/v1/models"
 
-	raw := mustCall(t, m, authModelCall(t, "legacy-auth", "legacy-selected-key", config.DefaultBaseURL, nil, "", true))
+	raw := mustCall(t, m, authModelCall(t, "legacy-auth", "legacy-selected-key", config.LegacyBailianBaseURL, nil, "", true))
 	if env := decodeEnv(t, raw); env.OK || env.Error == nil || env.Error.Code != "unavailable" {
 		t.Fatalf("selected endpoint rejection was not reported: %s", raw)
 	}
 	gets := hostHTTPCalls(t, f)
-	if len(gets) != 1 || gets[0].URL != config.DefaultBaseURL+"/models" {
+	if len(gets) != 1 || gets[0].URL != config.LegacyBailianBaseURL+"/models" {
 		t.Fatalf("legacy selected catalog used the wrong endpoint: %d requests", len(gets))
 	}
 }

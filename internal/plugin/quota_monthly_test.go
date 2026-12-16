@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"cpa-credential-qwen/internal/config"
 )
 
 // fork-requirement: QWEN-06
@@ -63,6 +65,10 @@ func TestQwenCloudTokenPlanDoesNotUseBailianQuotaCache(t *testing.T) {
 						t.Fatalf("quota for %s product %q = %+v, %v", hostname, product, got, err)
 					}
 				}
+			}
+			m.cfg.QuotaSource = config.QuotaSourceManager
+			if got, err := m.FetchQuota(context.Background(), quotaRequest()); err == nil || err.Error() != "needs_configuration: account_authority_unverified" || len(got.Groups) != 0 || got.Subscription != nil {
+				t.Fatalf("manager mode used the legacy Bailian cache: %+v, %v", got, err)
 			}
 		})
 	}

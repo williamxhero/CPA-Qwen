@@ -143,9 +143,16 @@ pinned candidate.
 
 ## Manual login (renewal path)
 
-The scheduled task stays silent on `not_logged_in`. From CPA Manager, the
-credential quota panel launches the console browser login when that code is
-shown (`POST /usage-service/qwen-console-login`). Operators can also run:
+The scheduled task records `not_logged_in` and exits silently. It never
+starts the interactive task, even after repeated failures. Opening the
+quota panel and reading cached status also leave the browser alone.
+An explicit refresh or login action in Manager can request a login check
+(`POST /usage-service/qwen-console-login`). The interactive task checks
+the console session first and only opens the browser when the CLI confirms
+that console authorization is missing. A saved session or an inconclusive
+status check suppresses the prompt. The CLI reports saved credentials
+without verifying their expiry. If a saved session needs renewal, use
+the explicit `bl auth login` command below.
 
 ```powershell
 & 'D:\WILL\AGENT\CPA\CPA-Qwen\ops\start-qwen-console-login.ps1'

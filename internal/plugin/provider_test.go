@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"cpa-credential-qwen/internal/catalog"
 	"cpa-credential-qwen/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 const providerYAML = "api-keys: [{value: dummy-config-key}]\ncommand: quota-stub\n"
@@ -187,7 +187,7 @@ func TestExecutorSelectedKeyOpenAIAndCanonicalFormats(t *testing.T) {
 				if method == pluginabi.MethodHostHTTPDo {
 					var req hostHTTPReq
 					_ = json.Unmarshal(payload, &req)
-					if req.URL != config.DefaultBaseURL+"/chat/completions" || req.Headers.Get("Authorization") != "Bearer dummy-selected-key" || req.Headers.Get("Content-Type") != "application/json" {
+					if req.URL != config.LegacyBailianBaseURL+"/chat/completions" || req.Headers.Get("Authorization") != "Bearer dummy-selected-key" || req.Headers.Get("Content-Type") != "application/json" {
 						t.Fatalf("wrong execution request: %#v", req)
 					}
 					if !strings.Contains(string(req.Body), `"model":"qwen3.8-max"`) || !strings.Contains(string(req.Body), `"tools"`) || !strings.Contains(string(req.Body), `image_url`) {
@@ -360,7 +360,7 @@ func TestProviderQuotaDescribeManagementAndFallbackMethods(t *testing.T) {
 	raw, _ := m.HandleCall(pluginabi.MethodQuotaDescribe, nil)
 	var description pluginapi.QuotaDescribeResponse
 	decodeResult(t, raw, &description)
-	if description.DisplayName != config.DefaultDisplayName || description.SupportsReset {
+	if description.DisplayName != config.CommandDisplayName || description.SupportsReset {
 		t.Fatal("bad quota description")
 	}
 	for _, method := range []string{pluginabi.MethodQuotaReset, pluginabi.MethodExecutorCountTokens, pluginabi.MethodExecutorHTTPRequest, "unknown"} {

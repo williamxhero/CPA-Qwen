@@ -52,6 +52,8 @@ public static class QuotaArgumentRecorder {
     $bin=Join-Path $root 'private-bin'
     [IO.Directory]::CreateDirectory($bin)|Out-Null
     Copy-Item -LiteralPath $recorder -Destination (Join-Path $bin 'powershell.exe')
+    # Intercept attempts to launch the interactive login task, even if they fail.
+    Copy-Item -LiteralPath $recorder -Destination (Join-Path $bin 'schtasks.exe')
     [IO.File]::WriteAllText($cache,'last-good-synthetic-cache',$utf8)
     # A missing suppression marker is the dangerous live case: the legacy wrapper
     # then starts a browser login, retries, and opens a prompt. The silent contract
@@ -123,6 +125,7 @@ public static class QuotaArgumentRecorder {
         $receipt.actualArgs=$actualArgs
         if(($actualArgs|ConvertTo-Json -Compress) -cne ($expectedArgs|ConvertTo-Json -Compress)){throw 'native helper did not receive the canonical exact arguments'}
         if($Case -eq 'NotLoggedIn'){
+            if(Test-Path -LiteralPath (Join-Path $root 'qwen-console-login-request.json')){throw 'background refresh requested a browser login'}
             if(Test-Path -LiteralPath $state){throw 'the wrapper created a suppression marker instead of failing silently'}
         }else{
             $stateText=if(Test-Path -LiteralPath $state){[IO.File]::ReadAllText($state)}else{'<missing>'}

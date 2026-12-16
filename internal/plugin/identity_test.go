@@ -5,11 +5,12 @@ package plugin
 import (
 	"context"
 	"fmt"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"strings"
 	"testing"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+
 	"cpa-credential-qwen/internal/config"
 )
 
@@ -147,7 +148,7 @@ func locatorSeedFixture(key, base string, cfg config.Config) (string, error) {
 		base = cfg.BaseURL
 	}
 	if base == "" {
-		base = config.DefaultBaseURL
+		base = config.LegacyBailianBaseURL
 	}
 	switch key + "\x00" + base {
 	case "dummy-selected-key\x00https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1":
@@ -164,6 +165,27 @@ func locatorSeedFixture(key, base string, cfg config.Config) (string, error) {
 		return "qwen-credential-v1:68b334638996335360bc74db56404552941d5cf7b2dd28321eadbc45fd51fde1", nil
 	}
 	return "", fmt.Errorf("missing test locator vector")
+}
+
+func TestEndpointlessLegacyCredentialKeepsItsLocator(t *testing.T) {
+	cfg, err := config.Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := authProvider{cfg: cfg}
+	stored := []byte(`{"type":"qwen","api_key":"dummy-selected-key"}`)
+	parsed, err := p.ParseAuth(context.Background(), pluginapi.AuthParseRequest{FileName: "legacy.json", RawJSON: stored})
+	if err != nil || !parsed.Handled {
+		t.Fatalf("parse failed: %v", err)
+	}
+	wantSeed, err := locatorSeedFixture("dummy-selected-key", "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", config.Config{})
+	if err != nil || parsed.Auth.Attributes["auth_index_seed"] != wantSeed {
+		t.Fatalf("parse changed the credential locator: %v", err)
+	}
+	refreshed, err := p.RefreshAuth(context.Background(), pluginapi.AuthRefreshRequest{AuthProvider: ProviderID, AuthID: parsed.Auth.ID, StorageJSON: stored, Attributes: parsed.Auth.Attributes})
+	if err != nil || refreshed.Auth.Attributes["base_url"] != config.LegacyBailianBaseURL || refreshed.Auth.Attributes["auth_index_seed"] != wantSeed {
+		t.Fatalf("refresh changed the legacy credential endpoint or locator: %v", err)
+	}
 }
 func locatorIndexFixture(seed string) string {
 	switch seed {

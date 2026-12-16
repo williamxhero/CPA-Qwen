@@ -104,10 +104,7 @@ func resolveCredential(attributes map[string]string, storage []byte, cfg config.
 		return "", "", fmt.Errorf("selected auth has invalid api key")
 	}
 	if base == "" {
-		base = cfg.BaseURL
-	}
-	if base == "" {
-		base = config.DefaultBaseURL
+		base = cfg.LegacyCredentialBaseURL()
 	}
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if config.ValidateCredentialBaseURL(base) != nil || strings.Contains(base, key) {
@@ -143,7 +140,7 @@ func (m *Manager) credentialExists(ctx context.Context, cfg config.Config, key, 
 		}
 		effectiveURL := record.BaseURL
 		if effectiveURL == "" {
-			effectiveURL = cfg.BaseURL
+			effectiveURL = cfg.LegacyCredentialBaseURL()
 		}
 		if strings.TrimSpace(record.APIKey) == key && strings.TrimRight(effectiveURL, "/") == baseURL {
 			return true, nil

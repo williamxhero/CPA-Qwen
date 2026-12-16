@@ -47,9 +47,13 @@ func (m *Manager) FetchQuota(ctx context.Context, req pluginapi.QuotaFetchReques
 			return empty, fmt.Errorf("quota credential identity does not match current key and endpoint")
 		}
 	}
-	// The configured CLI and caches report Bailian account quota.
+	// Manager owns Qwen Cloud account quota. This per-key reason also lets
+	// Core/Manager recognize credentials that have no automatic quota check.
 	if config.IsQwenCloudTokenPlanHost(baseURL) {
 		return empty, fmt.Errorf("needs_configuration: qwencloud_quota_unsupported")
+	}
+	if cfg.QuotaSource != config.QuotaSourceCommand {
+		return empty, fmt.Errorf("needs_configuration: account_authority_unverified")
 	}
 	product := quotaDisplayProduct(req.StorageJSON, baseURL)
 	monthly, monthlyOK := monthlyBLQuota(cfg)
@@ -144,7 +148,7 @@ func normalizeCodingPlanQuota(raw bailianquota.CodingPlanResult, displayName str
 		return pluginapi.QuotaFetchResponse{}, fmt.Errorf("quota command returned an invalid Coding Plan result")
 	}
 	if strings.TrimSpace(displayName) == "" {
-		displayName = config.DefaultDisplayName
+		displayName = config.CommandDisplayName
 	}
 	observed, err := time.Parse(time.RFC3339Nano, raw.ObservedAt)
 	if err != nil {
@@ -176,7 +180,7 @@ func decimalPair(used, total string) (*big.Int, *big.Int, bool) {
 // error handling, so the page cannot manufacture a reading rejected by the API.
 func fetchCommandQuota(ctx context.Context, cfg config.Config, key string) (bailianquota.CodingPlanResult, error) {
 	empty := bailianquota.CodingPlanResult{}
-	if cfg.QuotaSource != "command" || cfg.Command == "" || cfg.CommandTimeout <= 0 {
+	if cfg.QuotaSource != config.QuotaSourceCommand || cfg.Command == "" || cfg.CommandTimeout <= 0 {
 		return empty, fmt.Errorf("quota command is not configured")
 	}
 	sources, protocols := 0, 0

@@ -14,13 +14,17 @@ import (
 )
 
 const (
-	DefaultBaseURL          = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	DefaultBaseURL          = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"
+	LegacyBailianBaseURL    = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 	DefaultModelPrefix      = "qwen"
 	DefaultRefreshInterval  = 30 * time.Minute
 	DefaultRequestTimeout   = 5 * time.Minute
 	DefaultCommandTimeout   = 90 * time.Second
 	DefaultMaxResponseBytes = int64(67108864)
-	DefaultDisplayName      = "阿里云百炼额度（CLI）"
+	DefaultDisplayName      = "千问 Token Plan 额度"
+	CommandDisplayName      = "阿里云百炼额度（CLI）"
+	QuotaSourceManager      = "manager"
+	QuotaSourceCommand      = "command"
 )
 
 type ModelPrefix struct {
@@ -115,14 +119,30 @@ func Load(body []byte) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	baseURL := DefaultBaseURL
+	if len(raw.APIKeys) > 0 {
+		// Previously configured inline keys have no per-key endpoint in YAML.
+		// Keep their historical upstream unless the operator specifies one.
+		baseURL = LegacyBailianBaseURL
+	}
+	command := strings.TrimSpace(raw.Command)
+	quotaSource := QuotaSourceManager
+	if command != "" {
+		quotaSource = QuotaSourceCommand
+	}
+	quotaSource = orDefault(raw.QuotaSource, quotaSource)
+	displayName := DefaultDisplayName
+	if quotaSource == QuotaSourceCommand {
+		displayName = CommandDisplayName
+	}
 	c := Config{
-		BaseURL:           strings.TrimRight(orDefault(raw.BaseURL, DefaultBaseURL), "/"),
+		BaseURL:           strings.TrimRight(orDefault(raw.BaseURL, baseURL), "/"),
 		BaseURLConfigured: raw.BaseURL != nil,
 		ModelPrefix:       ModelPrefix{Enabled: orDefault(raw.ModelPrefix.Enabled, false), Value: orDefault(raw.ModelPrefix.Value, DefaultModelPrefix)},
 		Catalog:           Catalog{RefreshInterval: refresh, StaleWhileUnavailable: orDefault(raw.Catalog.StaleWhileUnavailable, true)},
 		Protocols:         Protocols{ChatCompletions: orDefault(raw.Protocols.ChatCompletions, true), Messages: orDefault(raw.Protocols.Messages, true)},
 		AllowHTTP:         raw.AllowHTTP, RequestTimeout: timeout, MaxResponseBytes: orDefault(raw.MaxResponseBytes, DefaultMaxResponseBytes),
-		QuotaSource: orDefault(raw.QuotaSource, "command"), Command: strings.TrimSpace(raw.Command), CommandTimeout: commandTimeout, DisplayName: orDefault(raw.DisplayName, DefaultDisplayName),
+		QuotaSource: quotaSource, Command: command, CommandTimeout: commandTimeout, DisplayName: orDefault(raw.DisplayName, displayName),
 		CommandArgs:            append([]string(nil), orDefault(raw.CommandArgs, []string{"--json"})...),
 		apiKeysExplicitlyEmpty: raw.APIKeys != nil && len(raw.APIKeys) == 0,
 	}
@@ -134,6 +154,16 @@ func Load(body []byte) (Config, error) {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// LegacyCredentialBaseURL preserves the locator and refresh endpoint of a
+// persisted credential that predates base_url. The new plugin default is for
+// new configuration, and cannot identify the domain of an existing key.
+func (c Config) LegacyCredentialBaseURL() string {
+	if c.BaseURL == "" || !c.BaseURLConfigured && c.BaseURL == DefaultBaseURL {
+		return LegacyBailianBaseURL
+	}
+	return c.BaseURL
 }
 
 func PublicID(c Config, id string) string {
@@ -179,11 +209,14 @@ func (c Config) validate() error {
 	if c.MaxResponseBytes <= 0 {
 		return fmt.Errorf("max-response-bytes: must be positive")
 	}
-	if c.QuotaSource != "command" {
-		return fmt.Errorf("quota-source: only command is supported")
-	}
-	if c.Command == "" {
-		return fmt.Errorf("command: executable path is required")
+	switch c.QuotaSource {
+	case QuotaSourceManager:
+	case QuotaSourceCommand:
+		if c.Command == "" {
+			return fmt.Errorf("command: executable path is required for quota-source command")
+		}
+	default:
+		return fmt.Errorf("quota-source: expected manager or command")
 	}
 	if strings.ContainsRune(c.Command, '\x00') {
 		return fmt.Errorf("command: invalid executable path")

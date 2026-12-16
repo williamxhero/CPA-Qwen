@@ -87,9 +87,14 @@ func (m *Manager) HandleManagement(ctx context.Context, req pluginapi.Management
 	m.mu.RLock()
 	cfg := m.cfg
 	m.mu.RUnlock()
-	// Preserve the original metadata endpoint for existing consumers.
 	if req.Method == http.MethodGet && req.Path == "/v0/management/plugins/"+pluginName+"/quota-info" {
-		return quotaJSON(http.StatusOK, map[string]any{"provider": ProviderID, "display_name": cfg.DisplayName, "source": "command", "supports_reset": false, "fetch_endpoint": "/v0/management/quota/fetch"})
+		info := map[string]any{"provider": ProviderID, "display_name": cfg.DisplayName, "source": cfg.QuotaSource, "supports_reset": false}
+		if cfg.QuotaSource == config.QuotaSourceCommand {
+			info["fetch_endpoint"] = "/v0/management/quota/fetch"
+		} else {
+			info["scope"] = "account"
+		}
+		return quotaJSON(http.StatusOK, info)
 	}
 	if req.Method != http.MethodPost || req.Path != "/v0/management/plugins/"+pluginName+"/quota-usage" {
 		return quotaJSON(http.StatusNotFound, map[string]string{"error": "not found"})

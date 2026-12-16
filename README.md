@@ -8,9 +8,26 @@ CLIProxyAPI v8 的 Qwen 凭证插件。仓库是 [williamxhero/CPA-Qwen](https:/
 
 | 产物 | 用途 |
 | --- | --- |
-| `cpa-credential-qwen` | 推理凭证插件与额度查询 |
+| `cpa-credential-qwen` | 千问推理凭证插件，兼容旧百炼额度配置 |
 | [`aliyun-bss-quota`](cmd/aliyun-bss-quota-plugin/) | 兼容旧额度配置：`bss` 查账户金额，`command` 读取账户级额度；不参与推理 |
-| [`bailian-quota`](cmd/bailian-quota/) | 百炼额度 CLI；与原生凭证插件配合读取 Coding Plan 用量 |
+| [`bailian-quota`](cmd/bailian-quota/) | 百炼额度 CLI，与原生凭证插件配合读取旧 Coding Plan 用量 |
+
+## 千问 Token Plan
+
+新建凭证时，千问中国站的建议推理地址是 `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1`。保存时把地址和 API Key 一起写入凭证。模型发现和推理均使用 CPA 所选凭证保存的地址。
+
+插件默认使用 `quota-source: manager`。CPA Manager 使用官方 `qianwen` CLI 的登录会话读取账号级额度。Core 的单凭证额度复查只接受与该凭证及额度范围匹配的读数，因此 Manager 取得的账号额度仅用于展示。
+
+```yaml
+plugins:
+  enabled: true
+  configs:
+    cpa-credential-qwen:
+      enabled: true
+      quota-source: manager
+```
+
+从百炼迁移时可以移除 `command`、`command-args`、`command-timeout` 和旧额度绑定。继续使用百炼推理的凭证应保留原 `base_url`。插件 YAML 中旧式 `api-keys` 没有显式 `base-url` 时，沿用百炼北京地址。继续使用百炼额度查询的部署可以保留已有的 CLI 配置。为兼容旧配置，只填 `command` 时仍会启用 `command` 模式。
 
 ## 功能
 
