@@ -12,6 +12,9 @@ func TestExecutorInvocationPreservesHostScope(t *testing.T) {
 		t.Run(map[bool]string{false: "http", true: "sse"}[stream], func(t *testing.T) {
 			seen := false
 			m, _ := newExecutorManager(t, func(method string, payload []byte) ([]byte, error) {
+				if method == pluginabi.MethodHostHTTPOperationOpen {
+					return hostOK(map[string]string{"operation_id": "test-op"}), nil
+				}
 				if method == pluginabi.MethodHostHTTPDo || method == pluginabi.MethodHostHTTPDoStream {
 					var req map[string]any
 					json.Unmarshal(payload, &req)

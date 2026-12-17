@@ -4,6 +4,27 @@ CLIProxyAPI v8 的 Qwen 凭证插件。仓库是 [williamxhero/CPA-Qwen](https:/
 
 原 [CPA-Aliyun-Quota](https://github.com/williamxhero/CPA-Aliyun-Quota) 的额度工具已迁入本库。维护和构建以下三个产物只需本库及兼容的 Core 源码，无需检出旧库。已有部署请先核对[额度来源、兼容配置与迁移边界](docs/aliyun-quota-compatibility.md)。
 
+## 长请求与内部流式聚合
+
+支持能力协商的 [CPA-Core-ex](https://github.com/williamxhero/CPA-Core-ex) 默认自动选择内部流式。插件选定模型、端点和协议后，先检查原始请求和转换结果，再向 Core 查询本次发送方式。对兼容的非流式 Chat 请求，插件按目录选定的 Chat Completions 协议接收事件，最后返回一份 JSON。新模型不需要逐个加入名单。
+
+客户端使用 `stream: true` 时仍逐段接收原生流。托管工具、多模态和无法无损还原的请求沿用原路径。只有 Core 可以根据明确的上游拒绝证据、重放安全性和剩余预算决定是否改走原路径，插件不会自行补发。
+
+旧配置仍可在 `plugins.configs.cpa-credential-qwen` 下限制聚合范围。例如
+
+```yaml
+aggregate-chat-models: [glm-5.4, deepseek-v4.1-flash, qwen4-max]
+request-timeout: 5m
+```
+
+- 删除 `aggregate-chat-models` 即交给 Core 自动选择。显式列表只允许其中的上游模型 ID，`[]` 关闭此插件的内部聚合。全局关闭或人工排除始终优先。
+- 旧宿主没有能力协商时，仅处理明确列入名单的兼容请求。未配置名单、名单为空或新宿主协商失败时，保持原请求的传输方式。
+
+原生流和内部聚合使用 Core 选定的空闲窗口。未设置全局窗口时沿用插件的 `request-timeout`，默认 5 分钟。新增推理、摘要、正文或工具参数片段会重新计时，心跳和状态通知不会。原生非流式上游在完整响应前无法报告进度。调用方取消或整笔截止优先。
+
+构建时在临时 modfile 中将 `github.com/router-for-me/CLIProxyAPI/v8` 替换为同工作区含 `sdk/chatstream` 协商接口的 Core。
+
+
 ## 产物与入口
 
 | 产物 | 用途 |

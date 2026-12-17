@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/chatstream"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -46,6 +47,8 @@ func NewHostBridge(call RawCaller) *HostBridge {
 type inferenceCallbackContextKey struct{}
 
 type hostHTTPReq struct {
+	ChatPathReason string      `json:"chat_path_reason,omitempty"`
+	OperationID    string      `json:"operation_id,omitempty"`
 	HostCallbackID string      `json:"host_callback_id,omitempty"`
 	Method         string      `json:"method"`
 	URL            string      `json:"url"`
@@ -286,11 +289,48 @@ func (b *HostBridge) invoke(ctx context.Context, method string, payload any, wha
 	return env, nil
 }
 
+// bindInferenceOperation ties the plugin's attempt window to one host call.
+// A successful stream transfers cancellation to StreamClose. Stop the hook
+// before returning its ID so canceling the start context cannot kill the pump.
+func (b *HostBridge) bindInferenceOperation(ctx context.Context, method string) (string, func(), error) {
+	id, _ := ctx.Value(inferenceCallbackContextKey{}).(string)
+	if id == "" || method != http.MethodPost {
+		return "", func() {}, nil
+	}
+	env, err := b.invoke(ctx, pluginabi.MethodHostHTTPOperationOpen, map[string]string{"host_callback_id": id}, "open inference operation")
+	if err != nil {
+		return "", nil, err
+	}
+	var entry struct {
+		ID string `json:"operation_id"`
+	}
+	if err := json.Unmarshal(env.Result, &entry); err != nil || entry.ID == "" {
+		return "", nil, fmt.Errorf("missing host inference operation")
+	}
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(closed)
+		_, _ = b.invoke(context.Background(), pluginabi.MethodHostHTTPCancel, map[string]string{"host_callback_id": id, "operation_id": entry.ID}, "cancel inference operation")
+	})
+	return entry.ID, func() {
+		if !stop() {
+			<-closed
+		}
+	}, nil
+}
+
 // Do issues an upstream HTTP request through the host callback
 // "host.http.do"; transport-level failures surface as errors whose text is
 // safe for logs (no keys, no response bodies).
 func (b *HostBridge) Do(ctx context.Context, req pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error) {
+	operationID, stopOperation, openErr := b.bindInferenceOperation(ctx, req.Method)
+	if openErr != nil {
+		return pluginapi.HTTPResponse{}, openErr
+	}
+	defer stopOperation()
 	env, err := b.invoke(ctx, pluginabi.MethodHostHTTPDo, hostHTTPReq{
+		OperationID:    operationID,
+		ChatPathReason: chatstream.Selection(ctx),
 		HostCallbackID: inferenceCallbackID(ctx),
 		Method:         req.Method, URL: req.URL, Headers: req.Headers, Body: req.Body,
 	}, "host http do")
@@ -314,7 +354,14 @@ func (b *HostBridge) Do(ctx context.Context, req pluginapi.HTTPRequest) (plugina
 // grace window is closed by the background abandon goroutine instead, so
 // no registered upstream stream ever leaks regardless of host latency.
 func (b *HostBridge) DoStream(ctx context.Context, req pluginapi.HTTPRequest) (statusCode int, headers http.Header, upstreamStreamID string, err error) {
+	operationID, stopOperation, openErr := b.bindInferenceOperation(ctx, req.Method)
+	if openErr != nil {
+		return 0, nil, "", openErr
+	}
+	defer stopOperation()
 	payloadBytes, _ := json.Marshal(hostHTTPReq{
+		OperationID:    operationID,
+		ChatPathReason: chatstream.Selection(ctx),
 		HostCallbackID: inferenceCallbackID(ctx),
 		Method:         req.Method, URL: req.URL, Headers: req.Headers, Body: req.Body,
 	})

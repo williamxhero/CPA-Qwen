@@ -46,7 +46,8 @@ type Protocols struct {
 	Messages        bool
 }
 type Config struct {
-	BaseURL string
+	AggregateChatModels []string
+	BaseURL             string
 	// BaseURLConfigured reports whether the operator set base-url explicitly.
 	// Only an explicit value (or configured api-keys) may supply a
 	// provider-level endpoint default for a credential that omits its own.
@@ -72,8 +73,9 @@ type Config struct {
 }
 
 type rawConfig struct {
-	BaseURL     *string `yaml:"base-url"`
-	ModelPrefix struct {
+	AggregateChatModels []string `yaml:"aggregate-chat-models"`
+	BaseURL             *string  `yaml:"base-url"`
+	ModelPrefix         struct {
 		Enabled *bool   `yaml:"enabled"`
 		Value   *string `yaml:"value"`
 	} `yaml:"model-prefix"`
@@ -141,7 +143,7 @@ func Load(body []byte) (Config, error) {
 		ModelPrefix:       ModelPrefix{Enabled: orDefault(raw.ModelPrefix.Enabled, false), Value: orDefault(raw.ModelPrefix.Value, DefaultModelPrefix)},
 		Catalog:           Catalog{RefreshInterval: refresh, StaleWhileUnavailable: orDefault(raw.Catalog.StaleWhileUnavailable, true)},
 		Protocols:         Protocols{ChatCompletions: orDefault(raw.Protocols.ChatCompletions, true), Messages: orDefault(raw.Protocols.Messages, true)},
-		AllowHTTP:         raw.AllowHTTP, RequestTimeout: timeout, MaxResponseBytes: orDefault(raw.MaxResponseBytes, DefaultMaxResponseBytes),
+		AllowHTTP:         raw.AllowHTTP, RequestTimeout: timeout, AggregateChatModels: raw.AggregateChatModels, MaxResponseBytes: orDefault(raw.MaxResponseBytes, DefaultMaxResponseBytes),
 		QuotaSource: quotaSource, Command: command, CommandTimeout: commandTimeout, DisplayName: orDefault(raw.DisplayName, displayName),
 		CommandArgs:            append([]string(nil), orDefault(raw.CommandArgs, []string{"--json"})...),
 		apiKeysExplicitlyEmpty: raw.APIKeys != nil && len(raw.APIKeys) == 0,
